@@ -55,7 +55,7 @@ Remove-Item Env:PHYX_TREEWALK
 
 The compiled engine ([phyx/compiler.py](phyx/compiler.py)) and the tree-walker ([phyx/interpreter.py](phyx/interpreter.py)) behave identically. A change to semantics needs a parity test in [tests/test_engine_parity.py](tests/test_engine_parity.py). `assertParity` runs one source on both engines and fails when the results differ.
 
-The out-of-memory fault test runs on Linux only. macOS does not enforce `RLIMIT_AS`, and Windows has no `resource` module. See [docs/toolchain.md](docs/toolchain.md#ci-and-the-index).
+Ctrl-C is tested on Linux, macOS, and Windows. The out-of-memory fault test runs on Linux with `RLIMIT_AS` and on Windows with a Job Object process memory limit. macOS does not enforce `RLIMIT_AS`, so that check is skipped there. See [docs/toolchain.md](docs/toolchain.md#ci-and-the-index).
 
 ## Branch flow
 
