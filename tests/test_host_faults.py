@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import io
 import os
 import signal
@@ -13,6 +14,7 @@ import textwrap
 import threading
 import time
 import unittest
+from ctypes import wintypes
 from pathlib import Path
 
 from phyx.cli import main
@@ -104,18 +106,53 @@ def _cli(
     return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
 
 
+# CTRL_BREAK_EVENT arrives as SIGBREAK. The default action does not raise
+# KeyboardInterrupt, so the child installs that handler itself. It is started
+# in a new process group; the event goes to that group and not to this one.
+_WIN_SIGBREAK_BOOT = (
+    "import signal, sys; "
+    "signal.signal(signal.SIGBREAK, signal.default_int_handler); "
+    "from phyx.cli import main; "
+    "raise SystemExit(main(sys.argv[1:]))"
+)
+
+
+def _popen_phyx(
+    args: list[str],
+    treewalk: bool | None = None,
+    stdin: int | None = None,
+) -> subprocess.Popen[bytes]:
+    """Start one phyx child.
+
+    Windows uses the SIGBREAK bootstrap and ``CREATE_NEW_PROCESS_GROUP``.
+    Other platforms use ``python -m phyx`` and are signalled with SIGINT.
+    ``stdin=None`` inherits, which is what the POSIX calls did.
+    """
+    if sys.platform == "win32":
+        return subprocess.Popen(
+            [sys.executable, "-c", _WIN_SIGBREAK_BOOT, *args],
+            cwd=ROOT,
+            env=_env(treewalk),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=stdin,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    return subprocess.Popen(
+        [sys.executable, "-m", "phyx", *args],
+        cwd=ROOT,
+        env=_env(treewalk),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=stdin,
+    )
+
+
 class InterruptTests(unittest.TestCase):
-    @unittest.skipIf(sys.platform == "win32", "SIGINT delivery differs on Windows")
     def test_sigint_stops_both_engines(self):
         for treewalk in (False, True):
             with self.subTest(treewalk=treewalk):
-                proc = subprocess.Popen(
-                    [sys.executable, "-m", "phyx", "-c", SPIN],
-                    cwd=ROOT,
-                    env=_env(treewalk),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
+                proc = _popen_phyx(["-c", SPIN], treewalk=treewalk)
                 try:
                     if not _signal_on_line(proc, b"spinning"):
                         proc.kill()
@@ -130,16 +167,8 @@ class InterruptTests(unittest.TestCase):
                 self.assertIn("stopped", text)
                 self.assertNotIn("Traceback", text)
 
-    @unittest.skipIf(sys.platform == "win32", "SIGINT delivery differs on Windows")
     def test_repl_survives_sigint_and_keeps_going(self):
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "phyx", "repl"],
-            cwd=ROOT,
-            env=_env(),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+        proc = _popen_phyx(["repl"], stdin=subprocess.PIPE)
         assert proc.stdin is not None and proc.stdout is not None
         try:
             proc.stdin.write((SPIN + "\n").encode())
@@ -188,7 +217,6 @@ class InterruptTests(unittest.TestCase):
             call_on_stack(spin)
         self.assertTrue(finished.wait(2), "the worker was still running")
 
-    @unittest.skipIf(sys.platform == "win32", "SIGINT delivery differs on Windows")
     def test_real_sigint_stops_the_ticking_worker(self):
         """A real SIGINT must stop the worker, not only the waiting thread.
 
@@ -205,7 +233,7 @@ class InterruptTests(unittest.TestCase):
                 ticks["n"] += 1
                 time.sleep(0.001)
 
-        timer = threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT))
+        timer = threading.Timer(0.3, _raise_interrupt)
         timer.daemon = True
         timer.start()
         try:
@@ -226,7 +254,15 @@ class InterruptTests(unittest.TestCase):
             timer.cancel()
 
 
-RLIMIT_AS_SKIP = "RLIMIT_AS is only enforced on Linux (macOS refuses to set it, Windows has no resource module)"
+# Linux enforces RLIMIT_AS. Windows uses a Job Object. macOS accepts
+# RLIMIT_AS and does not enforce it, so the check is skipped there.
+MEMORY_LIMIT_SKIP = (
+    "no enforced process memory limit on this platform: Linux enforces RLIMIT_AS, "
+    "Windows uses a Job Object, and macOS does not enforce RLIMIT_AS"
+)
+_JOB_MEMORY_BYTES = 256 * 1024 * 1024
+_JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x100
+_JOBOBJECT_EXTENDED_LIMIT_INFORMATION = 9
 
 
 def _rlimit_as_enforced() -> bool:
@@ -239,9 +275,134 @@ def _rlimit_as_enforced() -> bool:
     return hasattr(resource, "RLIMIT_AS")
 
 
+def _memory_limit_enforced() -> bool:
+    """True where a child can be held to a hard memory cap."""
+    return sys.platform == "win32" or _rlimit_as_enforced()
+
+
+class _JobObjectBasicLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [
+        ("ReadOperationCount", ctypes.c_uint64),
+        ("WriteOperationCount", ctypes.c_uint64),
+        ("OtherOperationCount", ctypes.c_uint64),
+        ("ReadTransferCount", ctypes.c_uint64),
+        ("WriteTransferCount", ctypes.c_uint64),
+        ("OtherTransferCount", ctypes.c_uint64),
+    ]
+
+
+class _JobObjectExtendedLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JobObjectBasicLimitInformation),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _run_in_memory_job(flag: str, source: str, timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run the memory child inside a 256 MiB Windows Job Object.
+
+    The job handle is closed in a finally. ``Popen`` owns the process handle.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    info = _JobObjectExtendedLimitInformation()
+    info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    info.ProcessMemoryLimit = _JOB_MEMORY_BYTES
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        if not kernel32.SetInformationJobObject(
+            job,
+            _JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        child = textwrap.dedent(
+            """\
+            import sys
+            if sys.argv[1] == "1":
+                import os
+                os.environ["PHYX_TREEWALK"] = "1"
+            from phyx.cli import main
+            raise SystemExit(main(["-c", sys.argv[2]]))
+            """
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", child, flag, source],
+            cwd=ROOT,
+            env=_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+        )
+        if not kernel32.AssignProcessToJobObject(job, proc._handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+        out, err = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(
+            proc.args,
+            proc.returncode,
+            out.decode("utf-8", "replace"),
+            err.decode("utf-8", "replace"),
+        )
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+        kernel32.CloseHandle(job)
+
+
 class MemoryTests(unittest.TestCase):
-    @unittest.skipUnless(_rlimit_as_enforced(), RLIMIT_AS_SKIP)
+    @unittest.skipUnless(_memory_limit_enforced(), MEMORY_LIMIT_SKIP)
     def test_out_of_memory_is_a_fault_on_both_engines(self):
+        if sys.platform == "win32":
+            for flag in ("0", "1"):
+                with self.subTest(treewalk=flag):
+                    proc = _run_in_memory_job(flag, MEMORY, timeout=30)
+                    text = proc.stdout + proc.stderr
+                    self.assertEqual(proc.returncode, 1, text)
+                    self.assertIn("the program ran out of memory", text)
+                    self.assertIn("[runtime]", text)
+                    self.assertIn("line 3", text)
+                    self.assertIn("text", text)
+                    self.assertIn("list", text)
+                    self.assertIn("number", text)
+                    self.assertNotIn("Traceback", text)
+                    self.assertNotIn("MemoryError", text)
+            return
         child = textwrap.dedent(
             """\
             import resource, sys
@@ -277,8 +438,17 @@ class MemoryTests(unittest.TestCase):
                 self.assertNotIn("Traceback", text)
                 self.assertNotIn("MemoryError", text)
 
-    @unittest.skipUnless(_rlimit_as_enforced(), RLIMIT_AS_SKIP)
+    @unittest.skipUnless(_memory_limit_enforced(), MEMORY_LIMIT_SKIP)
     def test_handler_can_catch_out_of_memory(self):
+        if sys.platform == "win32":
+            for flag in ("0", "1"):
+                with self.subTest(treewalk=flag):
+                    proc = _run_in_memory_job(flag, MEMORY_CAUGHT, timeout=30)
+                    text = proc.stdout + proc.stderr
+                    self.assertEqual(proc.returncode, 0, text)
+                    self.assertIn("caught", text)
+                    self.assertNotIn("Traceback", text)
+            return
         child = textwrap.dedent(
             """\
             import resource, sys
@@ -309,13 +479,30 @@ class MemoryTests(unittest.TestCase):
                 self.assertNotIn("Traceback", text)
 
 
-def _signal_on_line(proc: subprocess.Popen, needle: bytes) -> bool:
-    """Send SIGINT as soon as ``needle`` shows up on the child's stdout."""
+def _raise_interrupt() -> None:
+    """Interrupt this process from the timer thread.
+
+    POSIX keeps ``os.kill`` of SIGINT. On Windows that call is not a console
+    signal; ``raise_signal`` raises KeyboardInterrupt on the main thread.
+    """
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+def _signal_on_line(proc: subprocess.Popen[bytes], needle: bytes) -> bool:
+    """Signal the child once ``needle`` shows up on its stdout.
+
+    POSIX sends SIGINT. Windows sends CTRL_BREAK_EVENT to the child's process
+    group, which does not include the test runner.
+    """
     assert proc.stdout is not None
+    signum = signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         if needle in proc.stdout.readline():
-            proc.send_signal(signal.SIGINT)
+            proc.send_signal(signum)
             return True
     return False
 

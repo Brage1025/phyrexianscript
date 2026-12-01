@@ -8,6 +8,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Changed
 
+- The Ctrl-C and out-of-memory tests now also run on Windows.
 - `phyx fetch` now downloads the fonts and the dictionary from pinned commits, checks their SHA-256 hashes, writes them atomically and reports a failed download as an error instead of a traceback; the fallback font links in rendered pages use the same pinned commit.
 
 ### Fixed
