@@ -146,20 +146,20 @@ class Repl:
                         if buf:
                             self._flush(buf)
                         return 0
+                if not buf and self._command(line.strip()):
+                    if self.done:
+                        return 0
+                    continue
+                buf.append(line)
+                text = "\n".join(buf) + "\n"
+                if not is_complete(text):
+                    continue
+                self._flush(buf)
+                buf = []
             except KeyboardInterrupt:
                 self.write("\n")
                 buf = []
                 continue
-            if not buf and self._command(line.strip()):
-                if self.done:
-                    return 0
-                continue
-            buf.append(line)
-            text = "\n".join(buf) + "\n"
-            if not is_complete(text):
-                continue
-            self._flush(buf)
-            buf = []
 
     def _command(self, line: str) -> bool:
         if not line.startswith("."):

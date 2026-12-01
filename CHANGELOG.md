@@ -12,6 +12,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Fixed
 
+- The REPL now survives Ctrl-C at any point of a turn, including during `.load`.
+- The fixed-seed parity test no longer fails on slow runners because its time budget is a runaway guard.
 - `phyx lint` notes a short call of an ability brought in with `bukð`, including an ability cast through another file, with the same wording as a short call of an ability defined in the file. A `ťe` of the same name in the file still wins.
 - In a persistent session, a nested ability that reads a name an enclosing ability bound as a plain local now sees that local when a later module sentence binds the same name, the same as the tree-walker.
 - The compiled engine, in a persistent session, now faults when a nested ability assigns or loops over a name an enclosing ability fixed with `'u`, the same as the tree-walker. A read of that name still sees the constant.

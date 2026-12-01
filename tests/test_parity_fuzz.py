@@ -46,6 +46,9 @@ except ImportError:  # ``python -m unittest tests.test_parity_fuzz``
 _SMALL_RECURSION = 256
 _DEFAULT_SEEDS = tuple(range(300))
 _TIMEOUT_S = 1.0
+# This is a guard against a runaway default seed set, not a performance target.
+# Per-case timeouts catch single hangs.
+_FIXED_SEED_BUDGET_SECONDS = 60.0
 _ARGV = ("red", "blue")
 _STDIN = "norn\nmore\nthird\nfourth\n"
 
@@ -1814,7 +1817,7 @@ class ParityFuzzTests(unittest.TestCase):
             self.assertTrue(saw_recursion, "generator never set PHYX_RECURSION")
             self.assertLess(
                 elapsed,
-                5.0,
+                _FIXED_SEED_BUDGET_SECONDS,
                 f"{len(seeds)} programs took {elapsed:.2f}s",
             )
             for sentence, count in pool_hits.items():
