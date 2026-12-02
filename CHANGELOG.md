@@ -6,8 +6,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.2 - 2026-12-02
+
 ### Changed
 
+- Editor extension 1.8.1 ships with this release. Its README now states the font licences correctly.
 - The Ctrl-C and out-of-memory tests now also run on Windows.
 - `phyx fetch` now downloads the fonts and the dictionary from pinned commits, checks their SHA-256 hashes, writes them atomically and reports a failed download as an error instead of a traceback; the fallback font links in rendered pages use the same pinned commit.
 
