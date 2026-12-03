@@ -100,3 +100,5 @@ Python tests live in `tests/test_*.py`. `python -m unittest discover -s tests -v
 ## Conduct and security
 
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) is the community standard. [SECURITY.md](SECURITY.md) is the trust model and the way to report a vulnerability.
+
+CodeQL runs on every pull request and weekly. Results are under Security → Code scanning.
