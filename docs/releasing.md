@@ -40,7 +40,9 @@ Both publish workflows start with a job that calls `.github/workflows/ci.yml`. E
 
 Runs when a release is published, and on `workflow_dispatch`. The first job, `ci`, calls `.github/workflows/ci.yml`. The `pypi` job needs `ci` and does not run when that call fails.
 
-`pypi` runs on `ubuntu-latest` with `id-token: write` and `contents: read`. It checks out the repository, installs Python 3.12, installs `build` and `twine`, runs `python -m build` and `python -m twine check dist/*`, then `pypa/gh-action-pypi-publish@release/v1` with no username, password, or repository URL. That action uploads the built distributions to PyPI using the job's OIDC token.
+`pypi` runs on `ubuntu-latest` with `id-token: write` and `contents: read`. It checks out the repository, installs Python 3.12, installs `build` and `twine`, runs `python -m build` and `python -m twine check dist/*`, then `pypa/gh-action-pypi-publish` with no username, password, or repository URL. That action uploads the built distributions to PyPI using the job's OIDC token.
+
+The PyPI publish action is pinned to a full commit SHA, with the release tag in a comment on that line. Dependabot (the `github-actions` ecosystem in `.github/dependabot.yml`) opens update pull requests when a newer release is published. Review such a pull request by checking the new tag's SHA against the upstream release before merging.
 
 Configure this on the existing PyPI project, not as a GitHub secret. Open the project's Publishing page (`https://pypi.org/manage/project/phyx/settings/publishing/`, from Your projects → Manage `phyx` → Publishing). Add a GitHub Actions trusted publisher:
 
