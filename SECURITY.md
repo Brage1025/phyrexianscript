@@ -44,9 +44,11 @@ Search paths for `bukð` and `brøtjt`, and the write rule for `mɴyrx`, are als
 
 ## Reporting
 
-GitHub private vulnerability reporting is enabled for this repository. Use the Security tab, "Report a vulnerability":
+GitHub private vulnerability reporting is enabled for this repository. Use the Security tab → "Report a vulnerability" instead of opening a public issue:
 
 https://github.com/Brage1025/phyrexianscript/security/advisories/new
+
+The repository is scanned with CodeQL.
 
 ## Supported versions
 

@@ -1,6 +1,7 @@
 # φyrx
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Brage1025/phyrexianscript/ci.yml?branch=main)](https://github.com/Brage1025/phyrexianscript/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/Brage1025/phyrexianscript/codeql.yml?branch=main)](https://github.com/Brage1025/phyrexianscript/actions/workflows/codeql.yml)
 [![PyPI](https://img.shields.io/pypi/v/phyx)](https://pypi.org/project/phyx/)
 [![Python versions](https://img.shields.io/pypi/pyversions/phyx)](https://pypi.org/project/phyx/)
 [![Licence](https://img.shields.io/github/license/Brage1025/phyrexianscript?label=licence)](https://github.com/Brage1025/phyrexianscript/blob/main/LICENSE)
