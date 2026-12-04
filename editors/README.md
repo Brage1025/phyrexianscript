@@ -20,18 +20,18 @@ Or copy the folder into the editor’s extensions directory (restart the editor 
 
 ```
 # Cursor, Windows
-xcopy /E /I editors %USERPROFILE%\.cursor\extensions\brage1025.phyx-1.8.1
+xcopy /E /I editors %USERPROFILE%\.cursor\extensions\brage1025.phyx-1.9.0
 
 # VS Code, Windows
-xcopy /E /I editors %USERPROFILE%\.vscode\extensions\brage1025.phyx-1.8.1
+xcopy /E /I editors %USERPROFILE%\.vscode\extensions\brage1025.phyx-1.9.0
 ```
 
 ```
 # Cursor, macOS / Linux
-cp -R editors ~/.cursor/extensions/brage1025.phyx-1.8.1
+cp -R editors ~/.cursor/extensions/brage1025.phyx-1.9.0
 
 # VS Code, macOS / Linux
-cp -R editors ~/.vscode/extensions/brage1025.phyx-1.8.1
+cp -R editors ~/.vscode/extensions/brage1025.phyx-1.9.0
 ```
 
 A VSIX, if you have Node:
@@ -40,7 +40,7 @@ A VSIX, if you have Node:
 npx --yes @vscode/vsce package --no-dependencies
 ```
 
-That writes `phyx-1.8.1.vsix` in `editors/`. Then **Install from VSIX…**.
+That writes `phyx-1.9.0.vsix` in `editors/`. Then **Install from VSIX…**.
 
 `.phyx` and `.vphyx` are associated with language id `phyx` (scope `source.phyx`).
 
@@ -56,7 +56,7 @@ python editors/_gen.py
 
 Completions, jump to `ťe`, hover, and diagnostics come from the φyrx language server (`phyx lsp`). It needs Python 3.11 or newer with phyx installed (`python -m pip install phyx`).
 
-Parse errors and lint notes are squiggles in the editor and entries in the Problems panel. The server publishes them when a `.phyx` or `.vphyx` file is opened or edited, and clears them when the file is closed. That needs a phyx release that includes diagnostic publishing. An older phyx does not send diagnostics; the extension keeps working and simply shows no squiggles.
+Parse errors and lint notes are squiggles in the editor and entries in the Problems panel. The server publishes them when a `.phyx` or `.vphyx` file is opened or edited, and clears them when the file is closed. That needs phyx 1.7.3 or newer. An older phyx does not send diagnostics; the extension keeps working and simply shows no squiggles.
 
 `phyx.pythonPath` is the path to that Python interpreter or to a phyx executable. The setting is machine-scoped and defaults to empty. VS Code reads it from user settings, so a workspace `.vscode/settings.json` cannot choose the executable. An empty setting searches `PATH`. A filled-in setting is the only command the extension starts, so a wrong path fails on its own and the warning names that path.
 
