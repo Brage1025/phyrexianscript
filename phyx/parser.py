@@ -17,6 +17,7 @@ A *phrase* is evaluated in Phyrexian word order: objects first, the verb last
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from . import ast
 from .conjugation import lemma_of
@@ -92,7 +93,7 @@ class Parser:
                 i += 1
                 continue
             if tok.kind == "WORD":
-                return tok.value
+                return cast(str, tok.value)
             return None
 
     @staticmethod
@@ -125,7 +126,7 @@ class Parser:
                 j -= 1
             if j < 0 or self.toks[j].kind != "STRING":
                 continue
-            self._ingest_module(self.toks[j].value, tok)
+            self._ingest_module(cast(str, self.toks[j].value), tok)
 
     def _ingest_module(self, path_str: str, at: Token) -> None:
         path = resolve_cast(path_str, self.base_dir)
@@ -185,12 +186,13 @@ class Parser:
             if not words:
                 raise ParseError("ťe (can) needs the name of the ability", nxt.line, nxt.col)
             name = words[-1]
-            if name.value in RESERVED or lemma_of(name.value) is not None:
-                raise ParseError(f"'{name.value}' is a word of the language and cannot name an ability", name.line, name.col)
-            if name.value in self._defined_here:
-                raise ParseError(f"the ability '{name.value}' is defined twice", name.line, name.col)
-            self._defined_here.add(name.value)
-            self.functions[name.value] = len(words) - 1
+            name_text = cast(str, name.value)
+            if name_text in RESERVED or lemma_of(name_text) is not None:
+                raise ParseError(f"'{name_text}' is a word of the language and cannot name an ability", name.line, name.col)
+            if name_text in self._defined_here:
+                raise ParseError(f"the ability '{name_text}' is defined twice", name.line, name.col)
+            self._defined_here.add(name_text)
+            self.functions[name_text] = len(words) - 1
 
     # ------------------------------------------------------------ program
     def parse_program(self) -> list[ast.Stmt]:
@@ -277,8 +279,8 @@ class Parser:
             marker = tok.value
             self.advance()
             self.skip_seps()
-        elif tok.kind == "WORD" and tok.value.lower() in ENGLISH_MARKERS:
-            phy = ENGLISH_MARKERS[tok.value.lower()]
+        elif tok.kind == "WORD" and cast(str, tok.value).lower() in ENGLISH_MARKERS:
+            phy = ENGLISH_MARKERS[cast(str, tok.value).lower()]
             raise ParseError(
                 f"'{tok.value}' is English, not Phyrexian. "
                 f"The mood marker you want is '{phy}'. "
@@ -327,7 +329,7 @@ class Parser:
     def parse_else(self, marker: str, line: int) -> ast.Stmt:
         tok = self.peek()
         if tok.kind == "WORD" and tok.value in MARKERS and MARKERS[tok.value][0] in ("if", "unless"):
-            sub_marker = self.advance().value
+            sub_marker = cast(str, self.advance().value)
             self.skip_seps()
             cond = self.parse_condition(sub_marker)
             body = self.parse_body(line)
@@ -353,7 +355,7 @@ class Parser:
             raise ParseError(f"aχəw' (each) reads: aχəw'-ITEM-{IN_WORD}-COLLECTION; found '{prep.value}'", prep.line, prep.col)
         iterable = self.parse_condition(marker, what="collection")
         body = self.parse_body(line)
-        return ast.For(var.value, iterable, body, line=line)
+        return ast.For(cast(str, var.value), iterable, body, line=line)
 
     # -- ťe ---------------------------------------------------------------------
     def parse_def(self, marker: str, line: int) -> ast.Stmt:
@@ -367,8 +369,8 @@ class Parser:
             break
         if not words:
             raise ParseError("ťe (can) needs the name of the ability", line)
-        name = words[-1].value
-        params = [w.value for w in words[:-1]]
+        name = cast(str, words[-1].value)
+        params = [cast(str, w.value) for w in words[:-1]]
         for w in words[:-1]:
             if w.value in RESERVED or w.value in self.functions:
                 raise ParseError(f"'{w.value}' cannot be used as an object name", w.line, w.col)
@@ -491,7 +493,7 @@ class Parser:
                 self.advance()
                 continue
 
-            word = tok.value
+            word = cast(str, tok.value)
             self.advance()
 
             if word in CONSTANTS:
@@ -506,8 +508,8 @@ class Parser:
                     self._check_target(target, tok.line)
                     stack.append(ast.Assign(target, value, line=tok.line))
                 elif lemma == RETURN_WORD:
-                    value = pop(1, word, verb.gloss, tok)[0] if len(stack) - barrier >= 1 else None
-                    stack.append(ast.Return(value, line=tok.line))
+                    returned = pop(1, word, verb.gloss, tok)[0] if len(stack) - barrier >= 1 else None
+                    stack.append(ast.Return(returned, line=tok.line))
                 elif lemma == BREAK_WORD:
                     stack.append(ast.Break(line=tok.line))
                 elif lemma == CONTINUE_WORD:

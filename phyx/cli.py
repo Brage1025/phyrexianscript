@@ -15,6 +15,7 @@ import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import cast
 
 from . import LANGUAGE, LANGUAGE_ALIASES, __version__
 from . import ast as phyx_ast
@@ -52,7 +53,7 @@ from .render import render_html
 from .repl import Repl
 from .scaffold import create as create_scaffold
 from .testing import run_suite
-from .values import format_number, to_source
+from .values import Ability, format_number, to_source
 from .vertical import from_vertical, to_vertical
 from .vocabulary import CONSTANTS, MARKERS, VERBS
 
@@ -88,10 +89,10 @@ def local_dictionary() -> Path:
 def _utf8_streams() -> None:
     for stream in (sys.stdout, sys.stderr, sys.stdin):
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]  # TextIOWrapper at runtime
         except Exception:  # pragma: no cover
             try:
-                stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+                stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]  # TextIOWrapper at runtime
             except Exception:
                 pass
 
@@ -353,7 +354,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
         # bench measures the compiled engine even when PHYX_TREEWALK=1.
         interp = Interpreter(stdout=io.StringIO(), treewalk=False)
         interp.run(parse(src))
-        ability = interp.globals.vars[name]
+        ability = cast(Ability, interp.globals.vars[name])
         return interp, ability.impl
 
     fib_rt, fib_impl = load_ability(fib_src, "fib")

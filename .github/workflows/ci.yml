@@ -97,6 +97,8 @@ jobs:
         run: ruff check .
       - name: Ruff format
         run: ruff format --check .
+      - name: Mypy
+        run: python -m mypy
 
   fuzz:
     runs-on: ubuntu-latest

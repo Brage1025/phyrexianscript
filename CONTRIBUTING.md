@@ -4,7 +4,7 @@
 
 ## Setup
 
-Python 3.11 or newer, from `requires-python` in [pyproject.toml](pyproject.toml). Create a virtual environment, then install the package with the `dev` extra (`ruff`, `coverage`, `build`, `twine`):
+Python 3.11 or newer, from `requires-python` in [pyproject.toml](pyproject.toml). Create a virtual environment, then install the package with the `dev` extra (`ruff`, `mypy`, `coverage`, `build`, `twine`):
 
 ```
 python -m venv .venv
@@ -35,6 +35,7 @@ python -m unittest discover -s tests -v
 python -m phyx test
 ruff check .
 ruff format --check .
+python -m mypy
 ```
 
 The same two test commands with `PHYX_TREEWALK=1`:
