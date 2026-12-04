@@ -251,17 +251,22 @@ _PLAIN_BIN = {
 }
 
 
-def _provably_int(expr: ast.Expr) -> bool:
+def _provably_int(expr: ast.Expr, numbers: set[str] | None = None) -> bool:
     """True when ``expr`` yields a number or raises ``RuntimeFault``.
 
     An integer literal is a number (a truth literal is not: ``bool`` is its
-    own kind). A name is not a number, because a parameter or variable can
-    hold any kind. ``mɒɣg``, ``χɬkevk``, ``geft``, ``lu'f``, ``ķus'ər`` and
+    own kind). A name is a number only when ``numbers`` says the binding is
+    number-only. ``mɒɣg``, ``χɬkevk``, ``geft``, ``lu'f``, ``ķus'ər`` and
     ``əxķus'ər`` return a number whenever they return. ``babg`` and ``tøwp``
-    do too when both of their objects do.
+    do too when both of their objects do. An assignment yields its value.
     """
+    known = numbers if numbers is not None else set()
     if isinstance(expr, ast.Literal) and type(expr.value) is int:
         return True
+    if isinstance(expr, ast.Name):
+        return expr.name in known
+    if isinstance(expr, ast.Assign):
+        return _provably_int(expr.value, known)
     if not isinstance(expr, ast.Call):
         return False
     word = expr.verb.word
@@ -271,8 +276,27 @@ def _provably_int(expr: ast.Expr) -> bool:
     if word in _INT_ONLY_UNARY and len(args) == 1:
         return True
     if word in _INT_IF_INT_BIN and len(args) == 2:
-        return _provably_int(args[0]) and _provably_int(args[1])
+        return _provably_int(args[0], known) and _provably_int(args[1], known)
     return False
+
+
+def _int_literal(expr: ast.Expr) -> bool:
+    """A numeral. A truth literal is ``bool`` and is not a number."""
+    return isinstance(expr, ast.Literal) and type(expr.value) is int
+
+
+def _operand_kind_test(py: str, expr: ast.Expr, numbers: set[str] | None = None) -> str | None:
+    """``type(py) is int``, or nothing when that test cannot fail.
+
+    An integer literal is already a number, and so is a number-only local.
+    The other operand keeps its test. A failing test still calls the helper,
+    which names the first value that is not a number.
+    """
+    if _int_literal(expr):
+        return None
+    if isinstance(expr, ast.Name) and numbers is not None and expr.name in numbers:
+        return None
+    return f"type({py}) is int"
 
 
 def _is_reused_atom(expr: ast.Expr, py: str) -> bool:
@@ -287,7 +311,7 @@ def _is_reused_atom(expr: ast.Expr, py: str) -> bool:
     return isinstance(expr, ast.Literal)
 
 
-def _repeated_operands(word: str, args: list[ast.Expr]) -> list[bool]:
+def _repeated_operands(word: str, args: list[ast.Expr], numbers: set[str] | None = None) -> list[bool]:
     """True when the compiled form of ``word`` mentions that operand twice.
 
     A second mention is a second evaluation unless the operand is an atom
@@ -296,9 +320,9 @@ def _repeated_operands(word: str, args: list[ast.Expr]) -> list[bool]:
     n = len(args)
     if word in ("xə", "ðə", "əx", "ǆ'ynpp"):
         return [False] * n
-    if word in ("ķus'ər", "əxķus'ər") and n == 1 and _provably_int(args[0]):
+    if word in ("ķus'ər", "əxķus'ər") and n == 1 and _provably_int(args[0], numbers):
         return [False]
-    if word in _PLAIN_BIN and n == 2 and _provably_int(args[0]) and _provably_int(args[1]):
+    if word in _PLAIN_BIN and n == 2 and _provably_int(args[0], numbers) and _provably_int(args[1], numbers):
         return [False, False]
     if word in _BIN or word in ("ķus'ər", "əxķus'ər"):
         return [True] * n
@@ -527,6 +551,8 @@ class Scope:
     # Names of this scope that a nested ability assigns. They live in ``box``
     # so the ability can see whether the assignment has run yet.
     captured: set[str] = field(default_factory=set)
+    # Plain locals of this ability whose every assignment is a number.
+    number_only: set[str] = field(default_factory=set)
     # Names this scope stores with a runtime "rebind or create local" check.
     dyn: set[str] = field(default_factory=set)
     box: str | None = None
@@ -935,12 +961,139 @@ class Emitter:
             return False
         return name in found.captured or name in found.dyn
 
+    def _seal_numbers(self, scope: Scope) -> None:
+        """Largest set of plain locals that can only hold numbers.
+
+        A persistent session, a module sentence, a parameter, a ``'u`` name,
+        an ``aχəw'`` item, ``dekp``, a name written in a ``qit`` handler, a
+        name a nested ability writes, and a dynamic binding are left out.
+        The set is the one that stays closed when those locals are assumed
+        to be numbers.
+        """
+        for stmt in scope.funs.values():
+            child = getattr(stmt, "_phyx_scope", None)
+            if not isinstance(child, Scope):
+                continue
+            child.number_only = self._number_only_locals(child, stmt.body)
+            self._seal_numbers(child)
+
+    def _number_only_locals(self, scope: Scope, body: list[ast.Stmt]) -> set[str]:
+        if self.persist or scope.kind != "func":
+            return set()
+        assignments: dict[str, list[ast.Expr]] = {}
+        blocked: set[str] = set()
+
+        def note(name: str, rhs: ast.Expr | None) -> None:
+            if name in blocked or rhs is None:
+                blocked.add(name)
+                assignments.pop(name, None)
+                return
+            assignments.setdefault(name, []).append(rhs)
+
+        def walk_expr(expr: ast.Expr, in_handler: bool) -> None:
+            if isinstance(expr, ast.Assign):
+                walk_expr(expr.value, in_handler)
+                if isinstance(expr.target, ast.Name):
+                    if expr.const or in_handler:
+                        note(expr.target.name, None)
+                    else:
+                        note(expr.target.name, expr.value)
+                else:
+                    walk_expr(expr.target, in_handler)
+                return
+            if isinstance(expr, (ast.Call, ast.UserCall)):
+                for arg in expr.args:
+                    walk_expr(arg, in_handler)
+                return
+            if isinstance(expr, ast.Return) and expr.value is not None:
+                walk_expr(expr.value, in_handler)
+
+        def walk_stmts(stmts: list[ast.Stmt], in_handler: bool) -> None:
+            for stmt in stmts:
+                if isinstance(stmt, ast.FuncDef):
+                    continue
+                if isinstance(stmt, ast.ExprStmt):
+                    for expr in stmt.exprs:
+                        walk_expr(expr, in_handler)
+                elif isinstance(stmt, ast.Print):
+                    for expr in stmt.exprs:
+                        walk_expr(expr, in_handler)
+                elif isinstance(stmt, ast.Input):
+                    for expr in stmt.prompt:
+                        walk_expr(expr, in_handler)
+                    if isinstance(stmt.target, ast.Name):
+                        note(stmt.target.name, None)
+                    else:
+                        walk_expr(stmt.target, in_handler)
+                elif isinstance(stmt, ast.If):
+                    walk_expr(stmt.cond, in_handler)
+                    walk_stmts(stmt.body, in_handler)
+                    if stmt.orelse:
+                        walk_stmts(stmt.orelse, in_handler)
+                elif isinstance(stmt, ast.While):
+                    walk_expr(stmt.cond, in_handler)
+                    walk_stmts(stmt.body, in_handler)
+                elif isinstance(stmt, ast.For):
+                    walk_expr(stmt.iterable, in_handler)
+                    note(stmt.var, None)
+                    walk_stmts(stmt.body, in_handler)
+                elif isinstance(stmt, ast.Assert):
+                    walk_expr(stmt.cond, in_handler)
+                    if stmt.message is not None:
+                        walk_expr(stmt.message, in_handler)
+                elif isinstance(stmt, ast.Try):
+                    walk_stmts(stmt.body, in_handler)
+                    if stmt.handler:
+                        note(BLAME_WORD, None)
+                        walk_stmts(stmt.handler, True)
+
+        walk_stmts(body, False)
+        structural = (
+            set(scope.params)
+            | set(scope.funs)
+            | scope.const_names
+            | scope.captured
+            | scope.dyn
+            | scope.late_const
+            | {BLAME_WORD}
+        )
+        candidates = {
+            name
+            for name, rhss in assignments.items()
+            if rhss and name in scope.locals_ and name not in structural and name not in blocked
+        }
+        changed = True
+        while changed:
+            changed = False
+            visible = self._numbers_visible(scope, candidates)
+            for name in list(candidates):
+                if all(_provably_int(rhs, visible) for rhs in assignments[name]):
+                    continue
+                candidates.remove(name)
+                changed = True
+        return candidates
+
+    def _numbers_visible(self, scope: Scope, local: set[str]) -> set[str]:
+        """Number-only names a read in ``scope`` actually sees."""
+        names = set(local)
+        owner: Scope | None = scope.parent
+        while owner is not None:
+            for name in owner.number_only:
+                if name not in names and scope.find(name) is owner:
+                    names.add(name)
+            owner = owner.parent
+        return names
+
+    def _numbers_here(self, scope: Scope) -> set[str]:
+        return self._numbers_visible(scope, scope.number_only)
+
     # -------------------------------------------------------------- emit
     def compile_program(self, program: list[ast.Stmt]) -> None:
         module = Scope(kind="module", persist=self.persist)
         self.analyze_block(program, module, hoist=True)
         self._propagate_rt(module)
         self._prepare(module)
+        self._seal_numbers(module)
         self._mark_program(program, module)
         self.emit("def __phyx_run(_rt):")
         self.indent += 1
@@ -1275,13 +1428,14 @@ class Emitter:
     def emit_call(self, expr: ast.Call, scope: Scope, bind: bool = True) -> str:
         word = expr.verb.word
         line = expr.line
+        numbers = self._numbers_here(scope)
         guarded = (word in _BIN and len(expr.args) == 2) or (word in _UNARY and len(expr.args) == 1)
-        repeat = _repeated_operands(word, expr.args) if guarded else [False] * len(expr.args)
+        repeat = _repeated_operands(word, expr.args, numbers) if guarded else [False] * len(expr.args)
         args = self._in_order(expr.args, scope, bind, repeat)
         if word in _BIN and len(args) == 2:
-            return self._int_binop(word, expr.args[0], expr.args[1], args[0], args[1], line, bind=bind)
+            return self._int_binop(word, expr.args[0], expr.args[1], args[0], args[1], line, bind=bind, numbers=numbers)
         if word in _UNARY and len(args) == 1:
-            return self._int_unop(word, expr.args[0], args[0], line, bind=bind)
+            return self._int_unop(word, expr.args[0], args[0], line, bind=bind, numbers=numbers)
         if word == "ʁšθakɴ" and len(args) == 3:
             return self.maybe_bind(f"_choose({args[0]}, {args[1]}, {args[2]}, {line})", bind)
         if word == "ťewn":
@@ -1302,14 +1456,15 @@ class Emitter:
         b: str,
         line: int,
         bind: bool = True,
+        numbers: set[str] | None = None,
     ) -> str:
         """Number ops. Python's operator only when both values are numbers.
 
         Division, remainder and power keep the zero and range checks even
-        then. The type test is left out only when both objects are provably
-        numbers; a name never is.
+        then. An integer literal or a number-only local needs no kind test.
+        Any other operand keeps its test.
         """
-        both_int = _provably_int(a_expr) and _provably_int(b_expr)
+        both_int = _provably_int(a_expr, numbers) and _provably_int(b_expr, numbers)
         helper = _BIN[word]
         if word in ("xə", "ðə"):
             expr = f"{helper}({a}, {b}, {line})"
@@ -1320,7 +1475,10 @@ class Emitter:
             expr = f"({a} {_PLAIN_BIN[word]} {b})"
         else:
             # Operands that a guard mentions twice were stored by ``_in_order``.
-            types = f"type({a}) is int and type({b}) is int"
+            # A literal numeral is skipped. The helper still sees both values.
+            types = " and ".join(
+                part for part in (_operand_kind_test(a, a_expr, numbers), _operand_kind_test(b, b_expr, numbers)) if part
+            )
             if word == "χɬkevk":
                 guard = b if both_int else f"{types} and {b}"
                 expr = f"({a} // {b} if {guard} else _div({a}, {b}, {line}))"
@@ -1336,14 +1494,22 @@ class Emitter:
                 expr = f"({a} {_PLAIN_BIN[word]} {b} if {types} else {helper}({a}, {b}, {line}))"
         return self.maybe_bind(expr, bind)
 
-    def _int_unop(self, word: str, a_expr: ast.Expr, a: str, line: int, bind: bool = True) -> str:
+    def _int_unop(
+        self,
+        word: str,
+        a_expr: ast.Expr,
+        a: str,
+        line: int,
+        bind: bool = True,
+        numbers: set[str] | None = None,
+    ) -> str:
         if word == "əx":
             # Python `not` is not φyrx truth. `_not` calls truthy().
             expr = f"_not({a}, {line})"
         elif word in ("ķus'ər", "əxķus'ər"):
             op = "*" if word == "ķus'ər" else "//"
             helper = "_twice" if word == "ķus'ər" else "_half"
-            if _provably_int(a_expr):
+            if _provably_int(a_expr, numbers):
                 expr = f"({a} {op} 2)"
             else:
                 expr = f"({a} {op} 2 if type({a}) is int else {helper}({a}, {line}))"

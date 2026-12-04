@@ -70,7 +70,8 @@ class CompilerShapeTests(unittest.TestCase):
     def test_name_keeps_the_type_test(self):
         py = compile_to_python(parse("^ťe-n-f:\n    ^lo-n-1-babg-'iţpənn.\n!1-f.\n"))
         self.assertIn("_add(", py)
-        self.assertIn("type(", py)
+        self.assertIn("type(n) is int", py)
+        self.assertNotIn("type(1) is int", py)
 
     def test_int_only_results_skip_the_outer_type_test(self):
         py = compile_to_python(parse("^ťe-n-f:\n    ^lo-n-1-mɒɣg-n-2-mɒɣg-babg-'iţpənn.\n!3-f.\n"))
