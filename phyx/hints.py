@@ -339,7 +339,7 @@ def explain_word(query: str) -> str | None:
             else:
                 return None
     lines: list[str] = []
-    if conj is not None:
+    if conj is not None and via is not None:
         lines.append(via)
         via = None
     elif via is not None and via != key:

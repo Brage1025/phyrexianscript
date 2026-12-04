@@ -21,7 +21,7 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 ## Known issues
 
 - **Guarded arithmetic.** Compiled programs keep a kind guard on operators, so arithmetic-heavy code is slower than the same code in CPython. `python -m phyx bench` prints the ratio. On the defaults (`--size 16`, `--loops 20000`) the ratio is typically two to four times and varies by machine. A specialised fast path is a possible optimisation. It is unscheduled. Compiling ordering to raw Python `<` stays rejected: `1 == True` is not Phyrexian (1.4.1). GitHub: [#3](https://github.com/Brage1025/phyrexianscript/issues/3)
-- **Ctrl-C and out-of-memory on CI.** Ctrl-C is tested on Linux, macOS, and Windows ([tests/test_host_faults.py](../tests/test_host_faults.py)). Windows starts the child in its own process group and sends `CTRL_BREAK_EVENT` (`SIGBREAK` raises `KeyboardInterrupt`); Linux and macOS send `SIGINT`. The out-of-memory fault is tested on Linux with `RLIMIT_AS` and on Windows with a Job Object process memory limit. It is still not tested on macOS, because macOS does not enforce `RLIMIT_AS` ([docs/toolchain.md](toolchain.md)). GitHub: [#4](https://github.com/Brage1025/phyrexianscript/issues/4)
+- **Ctrl-C and out-of-memory on CI.** Ctrl-C is tested on Linux, macOS, and Windows ([tests/test_host_faults.py](../tests/test_host_faults.py)). Windows starts the child in its own process group and sends `CTRL_BREAK_EVENT` (`SIGBREAK` raises `KeyboardInterrupt`); Linux and macOS send `SIGINT`. The out-of-memory fault is tested on Linux with `RLIMIT_AS` and on Windows with a Job Object process memory limit. It is still not tested on macOS, because macOS does not enforce `RLIMIT_AS` ([docs/toolchain.md](toolchain.md)).
 
 ## Planned work
 

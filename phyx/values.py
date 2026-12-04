@@ -9,8 +9,9 @@ be pasted back into a program.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from .errors import RuntimeFault
 from .hints import hint_for_unknown
@@ -29,7 +30,7 @@ class Ability:
     params: list[str]
     body: list[ast.Stmt] = field(default_factory=list)
     closure: Env | None = None
-    impl: object = None  # compiled Python callable (interp, *args)
+    impl: Callable[..., object] | None = None  # compiled Python callable (interp, *args)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<ability {self.name}/{len(self.params)}>"
@@ -151,9 +152,11 @@ def _values_equal(a: object, b: object) -> bool:
     if kind_of(a) != kind_of(b):
         return False
     if isinstance(a, list):
-        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b, strict=False))  # type: ignore[arg-type]
+        items = cast(list[object], b)
+        return len(a) == len(items) and all(_values_equal(x, y) for x, y in zip(a, items, strict=False))
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(_values_equal(a[k], b[k]) for k in a)  # type: ignore[index]
+        book = cast(dict[object, object], b)
+        return a.keys() == book.keys() and all(_values_equal(a[k], book[k]) for k in a)
     return a == b
 
 
@@ -202,7 +205,7 @@ def _to_source(v: object) -> str:
         parts = [_to_source(x) for x in v] + [format_number(len(v)), "ťewn"]
         return "-".join(parts)
     if isinstance(v, dict):
-        parts: list[str] = []
+        parts = []
         for k, val in v.items():
             parts.append(_to_source(k))
             parts.append(_to_source(val))

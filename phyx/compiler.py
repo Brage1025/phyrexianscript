@@ -1701,7 +1701,7 @@ def run_compiled(interp, program: list[ast.Stmt], persist: bool = False) -> None
     ns = dict(_NS_NAMES)
     exec(code, ns)
     try:
-        ns["__phyx_run"](interp)
+        ns["__phyx_run"](interp)  # type: ignore[operator]  # exec defines __phyx_run
     except MemoryError:
         raise memory_fault() from None
     except RecursionError as err:
