@@ -20,7 +20,7 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 
 ## Known issues
 
-- **Guarded arithmetic.** Compiled programs keep a kind guard on operators, so arithmetic-heavy code is slower than the same code in CPython. `python -m phyx bench` prints the ratio. On the defaults (`--size 16`, `--loops 20000`) the ratio is typically two to four times and varies by machine. A specialised fast path is a possible optimisation. It is unscheduled. Compiling ordering to raw Python `<` stays rejected: `1 == True` is not Phyrexian (1.4.1). GitHub: [#3](https://github.com/Brage1025/phyrexianscript/issues/3)
+- **Guarded arithmetic.** The compiled engine skips an operand check that cannot fail: an integer literal, and a plain local whose every assignment in that ability is a number. A parameter, or any other name that can hold more than one kind, still has its check, and the language keeps its kinds. `python -m phyx bench` prints the ratio. On the defaults (`--size 16`, `--loops 20000`), five runs on this machine had a median of 2.0× for fib (0.37 ms against Python's 0.20 ms) and 1.8× for the loop (1.45 ms against 0.81 ms). The ratio still varies by machine. Compiling an ordering of unlike kinds to raw Python `<` stays rejected: `1 == True` is not Phyrexian (1.4.1). GitHub: [#3](https://github.com/Brage1025/phyrexianscript/issues/3)
 - **Ctrl-C and out-of-memory on CI.** Ctrl-C is tested on Linux, macOS, and Windows ([tests/test_host_faults.py](../tests/test_host_faults.py)). Windows starts the child in its own process group and sends `CTRL_BREAK_EVENT` (`SIGBREAK` raises `KeyboardInterrupt`); Linux and macOS send `SIGINT`. The out-of-memory fault is tested on Linux with `RLIMIT_AS` and on Windows with a Job Object process memory limit. It is still not tested on macOS, because macOS does not enforce `RLIMIT_AS` ([docs/toolchain.md](toolchain.md)).
 
 ## Planned work
@@ -28,7 +28,7 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 Unscheduled. Taking an item up is a later decision.
 
 - An optional `--safe` flag for running other people's programs. Today a program can read and write files, cast other files, and exit the process ([SECURITY.md](../SECURITY.md)).
-- Fixes for the known issues above, if one of them is taken up. The arithmetic fast path, if it is ever written, still has to keep Phyrexian kinds.
+- Fixes for the known issues above, if one of them is taken up. What remains of guarded arithmetic still has to keep Phyrexian kinds.
 
 ## Will not be added
 

@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Changed
+
+- The compiled engine skips operand checks that cannot fail. No program behaves differently.
+
 ### Fixed
 
 - A lint warning from the language server now underlines its line from the first non-whitespace character through the last. Hover and go-to-definition read the cursor as a UTF-16 column, and a column past the end of the line is clamped to that end.

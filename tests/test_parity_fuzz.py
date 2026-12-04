@@ -974,6 +974,55 @@ def _mix(rng: random.Random) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _mixed_local(rng: random.Random) -> str:
+    """One local is given a number, text, truth value, and list.
+
+    The writes sit in an if branch, the other branch, a while (including a
+    write nested in that loop), and a for. Arithmetic on the local afterwards
+    has to agree on both engines.
+    """
+    used: set[str] = set()
+    ability = _aname(rng, used)
+    param = _aname(rng, used)
+    slot = _aname(rng, used)
+    count = _aname(rng, used)
+    kinds = ("num", "text", "truth", "list")
+
+    def store(kind: str) -> str:
+        if kind == "num":
+            return f"{hx(rng.choice((0, 1, 2, 4)))}-{slot}-ţə''"
+        if kind == "text":
+            word = rng.choice(("a", "z"))
+            return f'"{word}"-{slot}-' + "ţə''"
+        if kind == "truth":
+            return f"{rng.choice(('bytp', 'əxbytp'))}-{slot}-ţə''"
+        return f"{rng.choice(('0-ťewn', '1-1-ťewn'))}-{slot}-ţə''"
+
+    nested = rng.choice(kinds)
+    return (
+        f"^ťe-{param}-{ability}:\n"
+        f"    ^{store('num')}.\n"
+        f"    ^ba-{param}:\n"
+        f"        ^{store(rng.choice(kinds))}.\n"
+        "    ^qit:\n"
+        f"        ^{store(rng.choice(kinds))}.\n"
+        f"    ^xe-0-{count}-ţə''.\n"
+        f"    ^baxuφ-{count}-{param}-grmɒɣg:\n"
+        f"        ^{store(rng.choice(kinds))}.\n"
+        f"        ^ba-{param}:\n"
+        f"            ^{store(nested)}.\n"
+        f"        ^xe-{count}-1-babg-{count}-ţə''.\n"
+        "    ^aχəw'-item-dl-2-ronɣ:\n"
+        f"        ^{store(rng.choice(kinds))}.\n"
+        "    ^baqilx:\n"
+        f"        !{slot}-1-babg.\n"
+        "    ^qit:\n"
+        "        !dekp.\n"
+        f"^xe-0-{ability}.\n"
+        f"^xe-1-{ability}.\n"
+    )
+
+
 def _scenarios(first_span_seed: int):
     def bind(fn):
         def run(rng, seed, folder):
@@ -1023,6 +1072,7 @@ def _scenarios(first_span_seed: int):
         bind(_collections),
         bind(_logic),
         lambda rng, seed, folder: _notes_source(seed),
+        lambda rng, seed, folder: _mixed_local(rng),
     )
 
 
