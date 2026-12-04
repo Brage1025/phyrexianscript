@@ -44,6 +44,8 @@ Runs when a release is published, and on `workflow_dispatch`. The first job, `ci
 
 The PyPI publish action is pinned to a full commit SHA, with the release tag in a comment on that line. Dependabot (the `github-actions` ecosystem in `.github/dependabot.yml`) opens update pull requests when a newer release is published. Review such a pull request by checking the new tag's SHA against the upstream release before merging.
 
+Dependabot opens one weekly pull request for the Python dev tools and one for GitHub Actions. A new `ruff` or `mypy` release can add findings that fail CI, so such a pull request is merged only when CI is green. If it is red, the findings are fixed in that pull request or the update is skipped; do not merge a red update.
+
 Configure this on the existing PyPI project, not as a GitHub secret. Open the project's Publishing page (`https://pypi.org/manage/project/phyx/settings/publishing/`, from Your projects → Manage `phyx` → Publishing). Add a GitHub Actions trusted publisher:
 
 - Owner: `Brage1025`
