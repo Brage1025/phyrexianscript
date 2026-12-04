@@ -173,7 +173,11 @@ def definition_at(
     ascii_mode: bool = False,
     origin: Path | None = None,
 ) -> tuple[Path | None, int] | None:
-    """Location of the ``ťe`` the cursor is on, or ``None``."""
+    """Location of the ``ťe`` the cursor is on, or ``None``.
+
+    ``character`` is a UTF-16 code unit offset, clamped to the line.
+    """
+    character = _lookup_column(source, line, character, ascii_mode=ascii_mode)
     tok = token_at(source, line, character, ascii_mode=ascii_mode)
     if tok is None or tok.kind != "WORD":
         return None
@@ -189,6 +193,11 @@ def hover_at(
     *,
     ascii_mode: bool = False,
 ) -> str | None:
+    """Text for the token at an LSP position, or ``None``.
+
+    ``character`` is a UTF-16 code unit offset, clamped to the line.
+    """
+    character = _lookup_column(source, line, character, ascii_mode=ascii_mode)
     tok = token_at(source, line, character, ascii_mode=ascii_mode)
     if tok is None:
         return None
@@ -199,6 +208,22 @@ def hover_at(
     return None
 
 
+def _prepared_text(source: str) -> str:
+    """BOM stripped and a leading shebang blanked, before NFC."""
+    text = source.lstrip("\ufeff")
+    if text.startswith("#!"):
+        nl = text.find("\n")
+        text = "\n" if nl < 0 else "\n" + text[nl + 1 :]
+    return text
+
+
+def _line_at(text: str, line0: int) -> str:
+    parts = text.split("\n")
+    if line0 < 0 or line0 >= len(parts):
+        return ""
+    return parts[line0].rstrip("\r")
+
+
 def _lexer_line(source: str, line0: int, *, ascii_mode: bool) -> str:
     """The line the lexer indexed, so a column is a code-point offset into it."""
     text = unicodedata.normalize("NFC", source.lstrip("\ufeff"))
@@ -207,10 +232,66 @@ def _lexer_line(source: str, line0: int, *, ascii_mode: bool) -> str:
         text = "\n" if nl < 0 else "\n" + text[nl + 1 :]
     if ascii_mode:
         text = transliterate(text)
-    parts = text.split("\n")
-    if line0 < 0 or line0 >= len(parts):
-        return ""
-    return parts[line0].rstrip("\r")
+    return _line_at(text, line0)
+
+
+def _document_line(source: str, line0: int) -> str:
+    """The editor's line, before NFC. An LSP column counts UTF-16 units on it."""
+    return _line_at(_prepared_text(source), line0)
+
+
+def _code_point_column(line_text: str, utf16: int) -> int:
+    """Code-point index of an LSP column, clamped to ``line_text``."""
+    if utf16 <= 0:
+        return 0
+    units = 0
+    for index, ch in enumerate(line_text):
+        if units == utf16:
+            return index
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > utf16:
+            return index
+        units += width
+    return len(line_text)
+
+
+def _lookup_column(source: str, line0: int, utf16: int, *, ascii_mode: bool) -> int:
+    """Code-point index the lexer uses for an LSP column.
+
+    ASCII mode transliterates after NFC, so the column is read on that line,
+    the same way a diagnostic column is. Otherwise the column is a UTF-16
+    offset into the raw line, and the index is where that prefix lands once
+    NFC has merged it. A column inside a sequence NFC merges is that merged
+    character. A column past the end of the line is the end of the line.
+    """
+    if ascii_mode:
+        return _code_point_column(_lexer_line(source, line0, ascii_mode=True), utf16)
+    raw = _document_line(source, line0)
+    raw_index = _code_point_column(raw, utf16)
+    if raw_index >= len(raw):
+        return len(unicodedata.normalize("NFC", raw))
+    before = len(unicodedata.normalize("NFC", raw[:raw_index]))
+    merged = len(unicodedata.normalize("NFC", raw[: raw_index + 1]))
+    if before > 0 and merged == before:
+        return before - 1
+    return before
+
+
+def _lint_code_span(source: str, line0: int, *, ascii_mode: bool) -> tuple[int, int]:
+    """Code points from the first non-whitespace character through the last.
+
+    A blank or whitespace-only line is the old one-character span, 0 to 1.
+    """
+    line_text = _lexer_line(source, line0, ascii_mode=ascii_mode)
+    start = 0
+    while start < len(line_text) and line_text[start].isspace():
+        start += 1
+    end = len(line_text)
+    while end > start and line_text[end - 1].isspace():
+        end -= 1
+    if start >= end:
+        return 0, 1
+    return start, end
 
 
 def _utf16_column(line_text: str, index: int) -> int:
@@ -219,6 +300,22 @@ def _utf16_column(line_text: str, index: int) -> int:
         return 0
     head = line_text[:index]
     return len(head.encode("utf-16-le")) // 2 + (index - len(head))
+
+
+def _source_for_definition(buffer: str, dest: Path | None, here: Path | None) -> str:
+    """Text of the file that holds the ``ťe``, preferring the open buffer."""
+    if dest is None:
+        return buffer
+    if here is not None:
+        try:
+            if dest.resolve() == here.resolve():
+                return buffer
+        except OSError:
+            return buffer
+    try:
+        return dest.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
 
 
 def _lsp_range(source: str, line0: int, start: int, end: int, *, ascii_mode: bool) -> dict:
@@ -285,12 +382,13 @@ def diagnostics_for(
     out: list[dict] = []
     for note in lint_program(program, imported=brought):
         line = max((note.line or 1) - 1, 0)
+        start, end = _lint_code_span(source, line, ascii_mode=ascii_mode)
         out.append(
             _diagnostic(
                 source,
                 line,
-                0,
-                1,
+                start,
+                end,
                 2,
                 note.message,
                 ascii_mode=ascii_mode,
@@ -381,6 +479,8 @@ class Server:
             uri = (params.get("textDocument") or {}).get("uri", "")
             pos = params.get("position") or {}
             text, path = self._doc(uri)
+            # The list is the whole lexicon. The cursor column is not used,
+            # and items carry no text edit.
             _ = pos
             items = completions_for(
                 text,
@@ -408,15 +508,14 @@ class Server:
             else:
                 target_uri = _path_to_uri(target)
             line0 = max(line - 1, 0)
+            # The location is the first code point of the ťe line, in UTF-16.
+            def_source = _source_for_definition(text, dest, path)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "uri": target_uri,
-                    "range": {
-                        "start": {"line": line0, "character": 0},
-                        "end": {"line": line0, "character": 1},
-                    },
+                    "range": _lsp_range(def_source, line0, 0, 1, ascii_mode=False),
                 },
             }
         if method == "textDocument/hover":

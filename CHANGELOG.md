@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Fixed
+
+- A lint warning from the language server now underlines its line from the first non-whitespace character through the last. Hover and go-to-definition read the cursor as a UTF-16 column, and a column past the end of the line is clamped to that end.
+
 ## 1.7.3 - 2026-12-04
 
 ### Added
