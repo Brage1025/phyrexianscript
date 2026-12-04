@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 from phyx.lsp import (
     Server,
+    _lint_code_span,
+    _lookup_column,
+    _lsp_range,
     _read_message,
     _write_message,
     abilities_in,
@@ -349,3 +352,176 @@ class LspDiagnosticsTests(unittest.TestCase):
         self.assertGreater(buf.tell(), 0)
         # A hang guard, not the 50 ms budget. The measured time is reported by hand.
         self.assertLess(elapsed, 5)
+
+
+ADDTWO = "^ťe-a-b-addtwo:\n    ^lo-a-b-babg-'iţpənn.\n"
+# !"😀😀😀😀😀"-babg.  — b is code point 9 and UTF-16 column 14.
+BABG_AFTER_EMOJI = '!"\U0001f600\U0001f600\U0001f600\U0001f600\U0001f600"-babg.'
+# !"😀😀😀😀"-fib.  — f is code point 8 and UTF-16 column 12.
+FIB_AFTER_EMOJI = '!"\U0001f600\U0001f600\U0001f600\U0001f600"-fib.'
+
+
+def _utf16(line: str, index: int) -> int:
+    return len(line[:index].encode("utf-16-le")) // 2
+
+
+class LspColumnTests(unittest.TestCase):
+    def test_lint_warning_covers_the_line_text(self):
+        # Four leading spaces, three trailing spaces. The note is the short call.
+        call = "    !1-addtwo.   "
+        diagnostics = diagnostics_for(ADDTWO + call + "\n")
+        self.assertEqual(len(diagnostics), 1)
+        span = diagnostics[0]["range"]
+        self.assertEqual(span["start"]["line"], 2)
+        self.assertEqual(span["end"]["line"], 2)
+        self.assertEqual(span["start"]["character"], 4)
+        self.assertEqual(span["end"]["character"], 14)
+        self.assertEqual(diagnostics[0]["severity"], 2)
+
+    def test_lint_warning_emoji_in_a_text_literal_is_utf16(self):
+        #    !"😀"-addtwo.
+        # Content starts at code point 4. The emoji is one scalar and two UTF-16 units,
+        # so the end column is 17, not the code-point length 16.
+        call = '    !"\U0001f600"-addtwo.'
+        self.assertEqual(_utf16(call, len(call.rstrip())), 17)
+        diagnostics = diagnostics_for(ADDTWO + call + "\n")
+        self.assertEqual(len(diagnostics), 1)
+        span = diagnostics[0]["range"]
+        self.assertEqual(span["start"]["line"], 2)
+        self.assertEqual(span["start"]["character"], 4)
+        self.assertEqual(span["end"]["character"], 17)
+        self.assertIn("wants 2", diagnostics[0]["message"])
+
+    def test_lint_span_on_a_blank_line_is_one_character(self):
+        # A lint note is attached to a sentence, so it does not land on a blank line.
+        self.assertEqual(_lint_code_span("\n", 0, ascii_mode=False), (0, 1))
+        self.assertEqual(_lint_code_span("   \t  \r\n", 0, ascii_mode=False), (0, 1))
+        self.assertEqual(_lint_code_span("    !1-addtwo.   \r\n", 0, ascii_mode=False), (4, 14))
+
+    def test_parse_error_stays_one_character_wide(self):
+        diagnostics = diagnostics_for("@\n")
+        self.assertEqual(diagnostics[0]["severity"], 1)
+        self.assertEqual(diagnostics[0]["range"]["start"]["character"], 0)
+        self.assertEqual(diagnostics[0]["range"]["end"]["character"], 1)
+
+    def test_hover_word_after_an_emoji(self):
+        column = _utf16(BABG_AFTER_EMOJI, BABG_AFTER_EMOJI.index("b"))
+        self.assertEqual(column, 14)
+        text = hover_at(BABG_AFTER_EMOJI + "\n", 0, column)
+        self.assertIsNotNone(text)
+        self.assertIn("babg", text)
+        self.assertIn("add", text)
+        before = hover_at(BABG_AFTER_EMOJI + "\n", 0, 0)
+        self.assertIn("exclamation", before)
+
+    def test_definition_after_an_emoji_and_its_range(self):
+        # fib is used after four emoji. The ťe line has an astral letter before the
+        # name. The location range is the first code point of that line (^), so its
+        # UTF-16 columns stay 0 and 1. A line that starts with an emoji is below.
+        src = "^ťe-\U0001d400-fib:\n    ^lo-\U0001d400-'iţpənn.\n" + FIB_AFTER_EMOJI + "\n"
+        column = _utf16(FIB_AFTER_EMOJI, FIB_AFTER_EMOJI.index("f"))
+        self.assertEqual(column, 12)
+        uri = "file:///tmp/fib.phyx"
+        server = Server()
+        server.handle(_did_open(uri, src))
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "textDocument/definition",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 2, "character": column}},
+            }
+        )
+        loc = reply["result"]
+        self.assertIsNotNone(loc)
+        self.assertEqual(loc["range"]["start"]["line"], 0)
+        self.assertEqual(loc["range"]["start"]["character"], 0)
+        self.assertEqual(loc["range"]["end"]["character"], 1)
+        direct = definition_at(src, 2, column)
+        self.assertIsNotNone(direct)
+        self.assertEqual(direct[1], 1)
+
+    def test_definition_range_converts_a_leading_emoji(self):
+        # 😀^ťe-n-fib: does not parse, so definition cannot return it. The range the
+        # server sends is _lsp_range of code points 0 and 1, which is UTF-16 0 and 2.
+        line = "\U0001f600^ťe-n-fib:"
+        span = _lsp_range(line + "\n", 0, 0, 1, ascii_mode=False)
+        self.assertEqual(span["start"]["character"], 0)
+        self.assertEqual(span["end"]["character"], 2)
+
+    def test_completion_is_not_column_sensitive(self):
+        uri = "file:///tmp/complete.phyx"
+        text = BABG_AFTER_EMOJI + "\n"
+        server = Server()
+        server.handle(_did_open(uri, text))
+
+        def labels(character: int) -> set[str]:
+            reply = server.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": character,
+                    "method": "textDocument/completion",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": 0, "character": character},
+                    },
+                }
+            )
+            self.assertNotIn("error", reply)
+            return {item["label"] for item in reply["result"]}
+
+        after = labels(_utf16(BABG_AFTER_EMOJI, BABG_AFTER_EMOJI.index("b")))
+        self.assertEqual(after, labels(0))
+        self.assertEqual(after, labels(10_000))
+        self.assertIn("babg", after)
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "textDocument/completion",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}},
+            }
+        )
+        self.assertTrue(all("textEdit" not in item for item in reply["result"]))
+
+    def test_column_past_the_end_is_clamped(self):
+        src = "!1-2-babg.\n"
+        end = len("!1-2-babg.")
+        self.assertIsNone(hover_at(src, 0, 10_000))
+        self.assertEqual(hover_at(src, 0, 10_000), hover_at(src, 0, end))
+        self.assertIsNone(definition_at(src, 0, 10_000))
+        uri = "file:///tmp/clamp.phyx"
+        server = Server()
+        server.handle(_did_open(uri, "^ťe-n-fib:\n    ^lo-n-'iţpənn.\n!5-fib.\n"))
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "textDocument/hover",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 10_000}},
+            }
+        )
+        self.assertIn("result", reply)
+
+    def test_decomposed_sequence_before_the_word(self):
+        # "e" + U+0301 before babg. One combiner still overlaps the word if the
+        # column is read on the NFC line; the separator just before the word does not.
+        one = '!"e\u0301"-babg.'
+        self.assertEqual(one.index("b"), 6)
+        self.assertEqual(one.index("-"), 5)
+        # The acute is inside the composed "é", which is NFC index 2. b is NFC index 5.
+        self.assertEqual(_lookup_column(one + "\n", 0, one.index("\u0301"), ascii_mode=False), 2)
+        self.assertEqual(_lookup_column(one + "\n", 0, one.index("b"), ascii_mode=False), 5)
+        word = hover_at(one + "\n", 0, one.index("b"))
+        self.assertIsNotNone(word)
+        self.assertIn("babg", word)
+        sep = hover_at(one + "\n", 0, one.index("-"))
+        self.assertIsNotNone(sep)
+        self.assertIn("separator", sep)
+        self.assertNotIn("babg", sep)
+        # Six combiners shift b past the word when the raw column is used as a code point.
+        many = '!"' + ("e\u0301" * 6) + '"-babg.'
+        self.assertEqual(many.index("b"), 16)
+        moved = hover_at(many + "\n", 0, many.index("b"))
+        self.assertIsNotNone(moved)
+        self.assertIn("babg", moved)
