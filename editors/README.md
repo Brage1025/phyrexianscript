@@ -54,7 +54,9 @@ python editors/_gen.py
 
 ## Language server
 
-Completions, jump to `ťe`, and hover come from the φyrx language server (`phyx lsp`). It needs Python 3.11 or newer with phyx installed (`python -m pip install phyx`).
+Completions, jump to `ťe`, hover, and diagnostics come from the φyrx language server (`phyx lsp`). It needs Python 3.11 or newer with phyx installed (`python -m pip install phyx`).
+
+Parse errors and lint notes are squiggles in the editor and entries in the Problems panel. The server publishes them when a `.phyx` or `.vphyx` file is opened or edited, and clears them when the file is closed. That needs a phyx release that includes diagnostic publishing. An older phyx does not send diagnostics; the extension keeps working and simply shows no squiggles.
 
 `phyx.pythonPath` is the path to that Python interpreter or to a phyx executable. The setting is machine-scoped and defaults to empty. VS Code reads it from user settings, so a workspace `.vscode/settings.json` cannot choose the executable. An empty setting searches `PATH`. A filled-in setting is the only command the extension starts, so a wrong path fails on its own and the warning names that path.
 

@@ -50,9 +50,11 @@ class Parser:
         base_dir: Path | str | None = None,
         ascii_mode: bool = False,
         _ingesting: set[Path] | None = None,
+        follow_casts: bool = True,
     ):
         self.toks = tokens
         self.pos = 0
+        self.follow_casts = follow_casts
         self.functions: dict[str, int] = dict(known_functions or {})  # ability name → arity
         # Arities brought in by ``bukð``, including abilities those files themselves
         # cast. Names defined in this text stay in ``functions`` only.
@@ -111,8 +113,10 @@ class Parser:
         The arities are recorded on ``imported``, including abilities those
         files themselves cast. A name defined in this text is not recorded
         there. A missing or unreadable file adds nothing. A cycle raises
-        ``ParseError``.
+        ``ParseError``. ``follow_casts`` false skips this pass.
         """
+        if not self.follow_casts:
+            return
         for i, tok in enumerate(self.toks):
             if tok.kind != "WORD" or tok.value != CAST_WORD:
                 continue
@@ -679,6 +683,7 @@ def parse(
     base_dir: Path | str | None = None,
     *,
     imported: dict[str, int] | None = None,
+    follow_casts: bool = True,
 ) -> list[ast.Stmt]:
     """Parse ``source`` into sentences.
 
@@ -688,13 +693,15 @@ def parse(
     files themselves cast). Names defined in ``source`` are not added. On
     success the dict is cleared and filled. A missing or unreadable cast
     file adds nothing. A cycle raises ``ParseError`` and leaves ``imported``
-    unchanged.
+    unchanged. ``follow_casts`` false skips cast files and leaves ``imported``
+    empty.
     """
     parser = Parser(
         tokenize(source, ascii_mode=ascii_mode),
         known_functions=known_functions,
         base_dir=base_dir,
         ascii_mode=ascii_mode,
+        follow_casts=follow_casts,
     )
     try:
         program = parser.parse_program()

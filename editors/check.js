@@ -144,7 +144,7 @@ function ignoreExcludesAssets() {
 }
 
 function syntaxCheck() {
-  const names = ["extension.js", "fonts.js", "launch.js"];
+  const names = ["extension.js", "fonts.js", "launch.js", "diagnostics.js"];
   for (let i = 0; i < names.length; i += 1) {
     const target = path.join(editors, names[i]);
     const result = spawnSync(process.execPath, ["--check", target], { encoding: "utf8" });

@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Added
+
+- The language server publishes parse errors and lint notes for an open φyrx document, and clears them when the document closes. The editor extension shows those diagnostics as squiggles and in the Problems panel. A phyx that does not publish them shows no squiggles.
+
 ## 1.7.2 - 2026-12-02
 
 ### Changed

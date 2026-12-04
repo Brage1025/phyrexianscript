@@ -1,4 +1,4 @@
-"""Language server for φyrx: complete the lexicon, jump to ``ťe``.
+"""Language server for φyrx: complete the lexicon, jump to ``ťe``, publish diagnostics.
 
 JSON-RPC 2.0 over stdin/stdout with ``Content-Length`` headers.
 No third-party packages.  ``python -m phyx lsp``.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
@@ -15,7 +16,7 @@ from urllib.request import url2pathname
 from . import __version__, ast
 from .errors import PhyrexianError
 from .hints import explain_word
-from .lexer import Token, tokenize
+from .lexer import Token, tokenize, transliterate
 from .lint import lint_program
 from .parser import parse
 from .paths import resolve_cast
@@ -198,50 +199,103 @@ def hover_at(
     return None
 
 
+def _lexer_line(source: str, line0: int, *, ascii_mode: bool) -> str:
+    """The line the lexer indexed, so a column is a code-point offset into it."""
+    text = unicodedata.normalize("NFC", source.lstrip("\ufeff"))
+    if text.startswith("#!"):
+        nl = text.find("\n")
+        text = "\n" if nl < 0 else "\n" + text[nl + 1 :]
+    if ascii_mode:
+        text = transliterate(text)
+    parts = text.split("\n")
+    if line0 < 0 or line0 >= len(parts):
+        return ""
+    return parts[line0].rstrip("\r")
+
+
+def _utf16_column(line_text: str, index: int) -> int:
+    """LSP column for a code-point offset. A scalar above U+FFFF is two units."""
+    if index <= 0:
+        return 0
+    head = line_text[:index]
+    return len(head.encode("utf-16-le")) // 2 + (index - len(head))
+
+
+def _lsp_range(source: str, line0: int, start: int, end: int, *, ascii_mode: bool) -> dict:
+    line_text = _lexer_line(source, line0, ascii_mode=ascii_mode)
+    return {
+        "start": {"line": line0, "character": _utf16_column(line_text, start)},
+        "end": {"line": line0, "character": _utf16_column(line_text, end)},
+    }
+
+
+def _diagnostic(
+    source: str,
+    line0: int,
+    start: int,
+    end: int,
+    severity: int,
+    message: str,
+    *,
+    ascii_mode: bool,
+    code: object = None,
+) -> dict:
+    item = {
+        "range": _lsp_range(source, line0, start, end, ascii_mode=ascii_mode),
+        "severity": severity,
+        "source": "phyx",
+        "message": message,
+    }
+    if code not in (None, ""):
+        item["code"] = code
+    return item
+
+
 def diagnostics_for(
     source: str,
     *,
     base_dir: Path | str | None = None,
     ascii_mode: bool = False,
+    follow_casts: bool = True,
 ) -> list[dict]:
+    """Parse errors and lint notes for ``source``.
+
+    This parses and lints. It does not compile or run the program.
+    ``base_dir`` is the document's directory, used for ``bukð`` the same way
+    ``phyx lint`` uses the file's directory. ``follow_casts`` false skips
+    cast files, so a buffer with no file path is not linted against imports.
+    """
     folder = Path(base_dir) if base_dir is not None else None
     try:
         brought: dict[str, int] = {}
-        program = parse(source, ascii_mode=ascii_mode, base_dir=folder, imported=brought)
+        program = parse(
+            source,
+            ascii_mode=ascii_mode,
+            base_dir=folder,
+            imported=brought,
+            follow_casts=follow_casts,
+        )
     except PhyrexianError as err:
-        line = (err.line or 1) - 1
-        col = (err.col or 1) - 1
-        if line < 0:
-            line = 0
-        if col < 0:
-            col = 0
+        line = max((err.line or 1) - 1, 0)
+        col = max((err.col or 1) - 1, 0)
         msg = err.message
         if err.hint:
             msg = f"{msg} — {err.hint}"
-        return [
-            {
-                "range": {
-                    "start": {"line": line, "character": col},
-                    "end": {"line": line, "character": col + 1},
-                },
-                "severity": 1,
-                "source": "phyx",
-                "message": msg,
-            }
-        ]
+        return [_diagnostic(source, line, col, col + 1, 1, msg, ascii_mode=ascii_mode)]
     out: list[dict] = []
     for note in lint_program(program, imported=brought):
         line = max((note.line or 1) - 1, 0)
         out.append(
-            {
-                "range": {
-                    "start": {"line": line, "character": 0},
-                    "end": {"line": line, "character": 1},
-                },
-                "severity": 2,
-                "source": "phyx",
-                "message": note.message,
-            }
+            _diagnostic(
+                source,
+                line,
+                0,
+                1,
+                2,
+                note.message,
+                ascii_mode=ascii_mode,
+                code=getattr(note, "code", None),
+            )
         )
     return out
 
@@ -404,9 +458,44 @@ class Server:
             reply = self.handle(msg)
             if reply is not None:
                 _write_message(out, reply)
+            for note in self._diagnostics_notifications(msg):
+                _write_message(out, note)
             if msg.get("method") == "shutdown":
                 continue
         return 0
+
+    def _diagnostics_notifications(self, msg: dict) -> list[dict]:
+        method = msg.get("method")
+        if method not in ("textDocument/didOpen", "textDocument/didChange", "textDocument/didClose"):
+            return []
+        params = msg.get("params") or {}
+        uri = (params.get("textDocument") or {}).get("uri")
+        if not isinstance(uri, str) or not uri:
+            return []
+        if method == "textDocument/didClose":
+            diagnostics: list[dict] = []
+        else:
+            diagnostics = self._diagnostics(uri)
+        return [
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": uri, "diagnostics": diagnostics},
+            }
+        ]
+
+    def _diagnostics(self, uri: str) -> list[dict]:
+        text, path = self._doc(uri)
+        # A file:// URI resolves casts next to that file. untitled: and any
+        # other scheme have no file, so cast files are not read.
+        folder = path.parent if path is not None else None
+        try:
+            return diagnostics_for(text, base_dir=folder, follow_casts=path is not None)
+        except Exception as err:
+            detail = " ".join(str(err).split()) or type(err).__name__
+            sys.stderr.write(f"phyx lsp: diagnostics failed: {detail}\n")
+            sys.stderr.flush()
+            return []
 
 
 def serve() -> int:
