@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const fonts = require("./fonts");
 const { lspCandidates } = require("./launch");
+const { publishedDiagnostics } = require("./diagnostics");
 
 const LAUNCH_HOLD_MS = 5000;
 const LAUNCH_WARNING = "φyrx: language features need Python 3.11 or newer with phyx installed (python -m pip install phyx). If phyx is installed somewhere else, set phyx.pythonPath.";
@@ -12,6 +13,7 @@ const LAUNCH_WARNING = "φyrx: language features need Python 3.11 or newer with 
 let fontOfferAttempted = false;
 let languageServerStarted = false;
 let launchWarningShown = false;
+let diagnosticCollection = null;
 
 async function installFonts(context) {
   const dir = fonts.userFontDir(process.platform, process.env, os.homedir());
@@ -150,8 +152,9 @@ async function toggleFont() {
 }
 
 class Rpc {
-  constructor(child) {
+  constructor(child, onNotification) {
     this.child = child;
+    this.onNotification = onNotification;
     this.nextId = 1;
     this.pending = new Map();
     this.buf = Buffer.alloc(0);
@@ -185,13 +188,21 @@ class Rpc {
       } catch (_err) {
         continue;
       }
-      const pending = this.pending.get(msg.id);
-      if (pending) {
-        this.pending.delete(msg.id);
-        if (msg.error) {
-          pending.reject(new Error(msg.error.message || "lsp"));
-        } else {
-          pending.resolve(msg.result);
+      if (msg.id !== undefined && msg.id !== null) {
+        const pending = this.pending.get(msg.id);
+        if (pending) {
+          this.pending.delete(msg.id);
+          if (msg.error) {
+            pending.reject(new Error(msg.error.message || "lsp"));
+          } else {
+            pending.resolve(msg.result);
+          }
+        }
+      } else if (msg.method && this.onNotification) {
+        try {
+          this.onNotification(msg);
+        } catch (_err) {
+          /* a diagnostic the editor cannot apply is not a popup */
         }
       }
     }
@@ -318,8 +329,62 @@ async function warnLanguageServer(configured) {
   }
 }
 
+function vscodeSeverity(name) {
+  if (name === "Warning") {
+    return vscode.DiagnosticSeverity.Warning;
+  }
+  if (name === "Information") {
+    return vscode.DiagnosticSeverity.Information;
+  }
+  if (name === "Hint") {
+    return vscode.DiagnosticSeverity.Hint;
+  }
+  return vscode.DiagnosticSeverity.Error;
+}
+
+function applyPublishedDiagnostics(collection, params) {
+  if (!collection) {
+    return;
+  }
+  const published = publishedDiagnostics(params || {});
+  if (!published.uri) {
+    return;
+  }
+  const uri = vscode.Uri.parse(published.uri);
+  const items = published.diagnostics.map((item) => {
+    const diagnostic = new vscode.Diagnostic(
+      new vscode.Range(
+        item.range.start.line,
+        item.range.start.character,
+        item.range.end.line,
+        item.range.end.character,
+      ),
+      item.message,
+      vscodeSeverity(item.severity),
+    );
+    if (Object.prototype.hasOwnProperty.call(item, "source")) {
+      diagnostic.source = item.source;
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "code")) {
+      diagnostic.code = item.code;
+    }
+    return diagnostic;
+  });
+  collection.set(uri, items);
+}
+
+function clearPublishedDiagnostics() {
+  if (diagnosticCollection) {
+    diagnosticCollection.clear();
+  }
+}
+
 function connectLanguageServer(context, child) {
-  const rpc = new Rpc(child);
+  const rpc = new Rpc(child, (msg) => {
+    if (msg.method === "textDocument/publishDiagnostics") {
+      applyPublishedDiagnostics(diagnosticCollection, msg.params);
+    }
+  });
   rpc.request("initialize", { processId: process.pid, capabilities: {} }).then(() => {
     rpc.notify("initialized", {});
   }).catch(() => {});
@@ -351,6 +416,17 @@ function connectLanguageServer(context, child) {
       textDocument: { uri: ev.document.uri.toString(), version: ev.document.version },
       contentChanges: [{ text: ev.document.getText() }],
     });
+  }));
+  add(vscode.workspace.onDidCloseTextDocument((doc) => {
+    if (doc.languageId !== "phyx") {
+      return;
+    }
+    rpc.notify("textDocument/didClose", {
+      textDocument: { uri: doc.uri.toString() },
+    });
+    if (diagnosticCollection) {
+      diagnosticCollection.delete(doc.uri);
+    }
   }));
   add(vscode.languages.registerCompletionItemProvider(selector, {
     async provideCompletionItems(doc, pos) {
@@ -406,8 +482,10 @@ function connectLanguageServer(context, child) {
       sync(doc);
     }
   }
+  child.on("exit", clearPublishedDiagnostics);
   return {
     dispose() {
+      clearPublishedDiagnostics();
       while (subscriptions.length) {
         const subscription = subscriptions.pop();
         try {
@@ -454,6 +532,7 @@ function startLanguageServer(context, folder) {
 }
 
 function activate(context) {
+  diagnosticCollection = vscode.languages.createDiagnosticCollection("phyx");
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]
     ? vscode.workspace.workspaceFolders[0].uri.fsPath
     : undefined;
@@ -476,6 +555,12 @@ function activate(context) {
   }));
 }
 
-function deactivate() {}
+function deactivate() {
+  const collection = diagnosticCollection;
+  diagnosticCollection = null;
+  if (collection) {
+    collection.dispose();
+  }
+}
 
 module.exports = { activate, deactivate };

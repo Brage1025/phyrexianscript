@@ -28,7 +28,6 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 Unscheduled. Taking an item up is a later decision.
 
 - An optional `--safe` flag for running other people's programs. Today a program can read and write files, cast other files, and exit the process ([SECURITY.md](../SECURITY.md)).
-- Editor diagnostics. `phyx.lsp.diagnostics_for` computes parse errors and lint notes but the language server does not publish them, and the extension's client ignores server notifications.
 - Fixes for the known issues above, if one of them is taken up. The arithmetic fast path, if it is ever written, still has to keep Phyrexian kinds.
 
 ## Will not be added
