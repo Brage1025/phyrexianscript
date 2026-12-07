@@ -1,10 +1,11 @@
 name: Feature request
 description: A change to the language or the toolchain.
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Language-syntax suggestions are judged against [docs/rationale.md](https://github.com/Brage1025/phyrexianscript/blob/main/docs/rationale.md).
+        Language-syntax suggestions are judged against [docs/rationale.md](https://github.com/Brage1025/phyrexianscript/blob/main/docs/rationale.md). A change to the result of a program the specification already allowed is a minor version, and a correction that makes the toolchain follow this specification, including a fault for a program the specification rejects and a host limit, is a patch of the toolchain version and does not change the language version ([docs/spec.md](https://github.com/Brage1025/phyrexianscript/blob/main/docs/spec.md#9-versioning) section 9).
   - type: textarea
     id: use-case
     attributes:
@@ -12,3 +13,25 @@ body:
       description: What you are trying to do, and why the current language does not do it.
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - the language
+        - the compiled engine and the tree-walker
+        - the command line and tools
+        - the editor extension and language server
+        - documentation
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-change
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
