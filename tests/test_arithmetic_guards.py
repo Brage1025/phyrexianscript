@@ -455,9 +455,8 @@ class GuardParityTests(unittest.TestCase):
     def test_persistent_session_uses_the_repl_path(self) -> None:
         # The same names as the number-only loop, then a later sentence that
         # stores text in ``s`` and adds it. Both go through Repl, which is a
-        # persistent interpreter. A call in a later sentence does not get an
-        # ability frame on the compiled engine (the chunk's name map does not
-        # contain the earlier ability); the message, line, and hint do match.
+        # persistent interpreter. The formatted fault matches, including the
+        # ability chain.
         lines = [
             "^ťe-k-sum:",
             "    ^xe-0-s-ţə''.",
@@ -481,7 +480,7 @@ class GuardParityTests(unittest.TestCase):
         ]
         compiled = _repl(lines, treewalk=False)
         walked = _repl(lines, treewalk=True)
-        self.assertEqual(_without_frames(compiled), _without_frames(walked))
+        self.assertEqual(compiled, walked)
         self.assertIn("0a\n", compiled)
         self.assertIn("cannot add rukx (text) and asərθ (number)", compiled)
         self.assertIn("(line 2)", compiled)
@@ -499,10 +498,6 @@ class GuardParityTests(unittest.TestCase):
         self.assertEqual(fault[0], "RuntimeFault", source)
         self.assertEqual(fault[1], message, source)
         self.assertEqual(fault[2], line, source)
-
-
-def _without_frames(text: str) -> str:
-    return "".join(line for line in text.splitlines(keepends=True) if not line.startswith("  in abilities:"))
 
 
 def _repl(lines: list[str], *, treewalk: bool) -> str:

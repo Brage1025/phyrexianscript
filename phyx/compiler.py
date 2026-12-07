@@ -516,10 +516,14 @@ def _has_assign(expr: ast.Expr) -> bool:
 
 
 def _attach_python_frames(err: RuntimeFault, ns: dict, tb=None) -> None:
-    names = ns.get("__phyx_names") or {}
+    # An ability defined in an earlier sentence was exec'd in that sentence's
+    # namespace, so its Phyrexian name is on the frame, not in this sentence.
+    fallback = ns.get("__phyx_names") or {}
     frames: list[str] = []
-    for fr in traceback.extract_tb(tb if tb is not None else err.__traceback__):
-        phyx = names.get(fr.name)
+    trace = tb if tb is not None else err.__traceback__
+    for frame, _lineno in traceback.walk_tb(trace):
+        names = frame.f_globals.get("__phyx_names") or fallback
+        phyx = names.get(frame.f_code.co_name)
         if phyx:
             frames.append(phyx)
     if frames and not err.frames:

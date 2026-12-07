@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from phyx.errors import PhyrexianError
+from phyx.errors import PhyrexianError, format_error
 from phyx.interpreter import Interpreter
 from phyx.parser import parse
 from phyx.vertical import from_vertical
@@ -70,7 +70,10 @@ def run_both(source, argv=None, stdin="", base_dir=None, persistent=False):
 
 
 def _run_chunks(chunks, *, treewalk):
-    """Run several programs on one persistent interpreter. Return ``(stdout, fault)``."""
+    """Run several programs on one persistent interpreter. Return ``(stdout, fault)``.
+
+    A Phyrexian fault is ``(class name, message, line, hint, frames)``.
+    """
     out = io.StringIO()
     fault = None
     interp = Interpreter(stdout=out, persistent=True, treewalk=treewalk)
@@ -79,12 +82,25 @@ def _run_chunks(chunks, *, treewalk):
             program = parse(source, known_functions=interp.known_functions())
             interp.run(program)
     except PhyrexianError as err:
-        fault = (type(err).__name__, err.message, err.line, err.hint)
+        fault = (type(err).__name__, err.message, err.line, err.hint, tuple(err.frames))
     except KeyboardInterrupt:
         raise
     except BaseException as err:
         fault = "PYTHON:" + type(err).__name__
     return (out.getvalue(), fault)
+
+
+def _format_chunk_fault(chunks, *, treewalk):
+    """Formatted fault from a persistent session, including the ability chain."""
+    out = io.StringIO()
+    interp = Interpreter(stdout=out, persistent=True, treewalk=treewalk)
+    for source in chunks:
+        program = parse(source, known_functions=interp.known_functions())
+        try:
+            interp.run(program)
+        except PhyrexianError as err:
+            return format_error(err, chunks[-1])
+    raise AssertionError(f"expected a fault, got {out.getvalue()!r}")
 
 
 def assertParity(source, argv=None, stdin="", base_dir=None, persistent=False):
@@ -891,6 +907,63 @@ class EngineBugTests(unittest.TestCase):
         walked = _bench_result(True)
         if compiled != walked:
             raise AssertionError(f"compiled engine and tree-walker disagree\ncompiled: {compiled!r}\ntree-walker: {walked!r}")
+
+
+class PersistentFaultChainTests(unittest.TestCase):
+    """A fault inside an ability defined in an earlier sentence names that ability."""
+
+    def _same_fault(self, chunks, chain, frames):
+        compiled_text = _format_chunk_fault(chunks, treewalk=False)
+        walked_text = _format_chunk_fault(chunks, treewalk=True)
+        self.assertEqual(compiled_text, walked_text)
+        self.assertIn(f"\n  in abilities: {chain}", compiled_text)
+        compiled = _run_chunks(chunks, treewalk=False)
+        walked = _run_chunks(chunks, treewalk=True)
+        self.assertEqual(compiled, walked)
+        self.assertEqual(compiled[1][4], frames)
+        return compiled_text
+
+    def test_fault_in_ability_defined_earlier(self):
+        chunks = ("^ťe-f:\n    !1-0-χɬkevk.\n", "!f.\n")
+        self._same_fault(chunks, "f", ("f",))
+
+    def test_chain_across_three_sentences(self):
+        # h is defined first, g (which calls h) second, and g is called third.
+        chunks = (
+            "^ťe-h:\n    !1-0-χɬkevk.\n",
+            "^ťe-g:\n    ^xe-h.\n",
+            "!g.\n",
+        )
+        self._same_fault(chunks, "g → h", ("g", "h"))
+
+    def test_recursive_fault_in_ability_defined_earlier(self):
+        chunks = (
+            "^ťe-n-f:\n    ^ba-n-1-grmɒɣg:\n        !1-0-χɬkevk.\n    ^lo-n-1-mɒɣg-f-'iţpənn.\n",
+            "!2-f.\n",
+        )
+        self._same_fault(chunks, "f x3", ("f", "f", "f"))
+
+    def test_redefined_ability_uses_the_later_fault(self):
+        chunks = (
+            "^ťe-f:\n    !1-0-χɬkevk.\n",
+            '^ťe-f:\n    !1-"a"-babg.\n',
+            "!f.\n",
+        )
+        text = self._same_fault(chunks, "f", ("f",))
+        self.assertIn("cannot add asərθ (number) and rukx (text)", text)
+        self.assertNotIn("nothing can be distributed into zero parts", text)
+
+    def test_later_sentence_calls_ability_that_calls_sibling(self):
+        # Both abilities are defined in the first sentence. A later sentence calls g.
+        chunks = (
+            "^ťe-h:\n    !1-0-χɬkevk.\n^ťe-g:\n    ^xe-h.\n",
+            "!g.\n",
+        )
+        self._same_fault(chunks, "g → h", ("g", "h"))
+
+    def test_same_program_in_one_sentence(self):
+        chunks = ("^ťe-h:\n    !1-0-χɬkevk.\n^ťe-g:\n    ^xe-h.\n!g.\n",)
+        self._same_fault(chunks, "g → h", ("g", "h"))
 
 
 if __name__ == "__main__":

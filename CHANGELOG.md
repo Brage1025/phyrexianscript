@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Fixed
+
+- In a REPL session the compiled engine now shows the `in abilities:` chain for a fault inside an ability defined in an earlier sentence, as the tree-walker does.
+
 ## 1.7.4 - 2026-12-04
 
 ### Changed
