@@ -6,6 +6,12 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.5 - 2026-12-07
+
+### Changed
+
+- The PyPI project page now links to the changelog and the source repository.
+
 ### Fixed
 
 - In a REPL session the compiled engine now shows the `in abilities:` chain for a fault inside an ability defined in an earlier sentence, as the tree-walker does.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phyx"
-version = "1.7.4"
+version = "1.7.5"
 description = "φyrx (PhyrxScript / PhyrexianScript) — a programming language written in Phyrexian"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -31,6 +31,8 @@ classifiers = [
 Homepage = "https://github.com/Brage1025/phyrexianscript"
 Documentation = "https://github.com/Brage1025/phyrexianscript/tree/main/docs"
 Issues = "https://github.com/Brage1025/phyrexianscript/issues"
+Changelog = "https://github.com/Brage1025/phyrexianscript/blob/main/CHANGELOG.md"
+Source = "https://github.com/Brage1025/phyrexianscript"
 
 [project.scripts]
 phyx = "phyx.cli:main"
