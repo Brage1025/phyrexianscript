@@ -54,6 +54,13 @@ python -m phyx test
 Remove-Item Env:PHYX_TREEWALK
 ```
 
+Pull requests that touch `editors/` also run:
+
+```
+node editors/check.js
+node --test "editors/*.test.js"
+```
+
 The compiled engine ([phyx/compiler.py](phyx/compiler.py)) and the tree-walker ([phyx/interpreter.py](phyx/interpreter.py)) behave identically. A change to semantics needs a parity test in [tests/test_engine_parity.py](tests/test_engine_parity.py). `assertParity` runs one source on both engines and fails when the results differ.
 
 Ctrl-C is tested on Linux, macOS, and Windows. The out-of-memory fault test runs on Linux with `RLIMIT_AS` and on Windows with a Job Object process memory limit. macOS does not enforce `RLIMIT_AS`, so that check is skipped there. See [docs/toolchain.md](docs/toolchain.md#ci-and-the-index).
@@ -101,5 +108,7 @@ Python tests live in `tests/test_*.py`. `python -m unittest discover -s tests -v
 ## Conduct and security
 
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) is the community standard. [SECURITY.md](SECURITY.md) is the trust model and the way to report a vulnerability.
+
+Issues are filed with the forms, and vulnerabilities go through private reporting as described in [SECURITY.md](SECURITY.md). The pull request template lists the checks.
 
 CodeQL runs on every pull request and weekly. Results are under Security → Code scanning.

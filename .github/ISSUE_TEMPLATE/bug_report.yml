@@ -1,6 +1,11 @@
 name: Bug report
 description: A φyrx program or the toolchain does something other than the spec.
+labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities must not be filed here; use the private reporting link https://github.com/Brage1025/phyrexianscript/security/advisories/new (see [SECURITY.md](https://github.com/Brage1025/phyrexianscript/blob/main/SECURITY.md)).
   - type: input
     id: phyx-version
     attributes:
@@ -29,6 +34,7 @@ body:
       options:
         - default (compiled engine)
         - PHYX_TREEWALK=1 (tree-walker)
+        - the two engines give different results
     validations:
       required: true
   - type: textarea
@@ -36,17 +42,47 @@ body:
     attributes:
       label: Program
       description: The φyrx program that shows the problem.
+      render: text
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected output
+      render: text
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
       label: Actual output
+      render: text
     validations:
       required: true
+  - type: dropdown
+    id: how-installed
+    attributes:
+      label: How phyx was installed
+      options:
+        - PyPI (pip install phyx)
+        - source checkout
+        - I only use the editor extension
+  - type: input
+    id: editor-version
+    attributes:
+      label: Editor extension version (only if the problem is in the editor)
+  - type: textarea
+    id: full-error
+    attributes:
+      label: Full error output
+      description: Paste the complete fault, including the "in abilities:" line if there is one.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirm
+      options:
+        - label: I searched the existing issues
+          required: true
+        - label: This is not a security vulnerability
+          required: true
