@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.6 - 2026-12-08
+
 ### Changed
 
 - The compiled engine skips a parameter's operand check on code dominated by an earlier operation that has already accepted that parameter as a number. No program behaves differently.
