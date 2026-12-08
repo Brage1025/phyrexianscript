@@ -3,6 +3,10 @@
 A numeral needs no kind test. A truth literal still does: ``bool`` is its
 own kind. The other operand keeps its test, and the helper still names the
 first bad operand. Locals that are not provably numbers keep theirs too.
+
+A parameter keeps its check until an earlier operation in that ability has
+accepted it as a number. Later code keeps the check when that operation
+does not dominate it.
 """
 
 from __future__ import annotations
@@ -26,7 +30,18 @@ _TEXT = "rukx (text)"
 _LIST = "ťewn (list)"
 _TRUTH = "wija'x (truth)"
 _ABILITY = "ɣwi't (ability)"
+_VOID = "əixiww (void)"
+_BOOK = "tekt (book)"
 _LINE = 4
+
+_FIB = "^ťe-n-fib:\n    ^ba-n-2-grmɒɣg:\n        ^lo-n-'iţpənn.\n    ^lo-n-1-mɒɣg-fib-n-2-mɒɣg-fib-babg-'iţpənn.\n"
+
+
+def _line(source: str, needle: str) -> int:
+    for number, line in enumerate(source.splitlines(), 1):
+        if needle in line:
+            return number
+    raise AssertionError(needle)
 
 
 class Operand:
@@ -484,6 +499,360 @@ class GuardParityTests(unittest.TestCase):
         self.assertIn("0a\n", compiled)
         self.assertIn("cannot add rukx (text) and asərθ (number)", compiled)
         self.assertIn("(line 2)", compiled)
+
+    def test_dominating_check_drops_later_parameter_tests(self) -> None:
+        source = _FIB + "!0-fib.\n!1-fib.\n!6-fib.\n"
+        py = compile_to_python(parse(source))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertNotIn("_sub(n,", py)
+        self.assertIn("(n - 1)", py)
+        self.assertIn("(n - 2)", py)
+        self.assertIn("_lt(", py)
+        self._agree_source(source, "0\n1\n8\n", None, None)
+        bench = "^ťe-n-fib:\n    ^ba-n-ķu-grmɒɣg:lo-n-'iţpənn.\n    ^lo-n-'ii-mɒɣg-fib-n-ķu-mɒɣg-fib-babg-'iţpənn.\n!6-fib.\n"
+        bench_py = compile_to_python(parse(bench))
+        self.assertEqual(bench_py.count("type(n) is int"), 1, bench_py)
+        self.assertNotIn("_sub(n,", bench_py)
+        self._agree_source(bench, "8\n", None, None)
+
+    def test_each_number_fact_drops_the_later_check(self) -> None:
+        # The later use is ``n + 1``. A fact leaves one ``type(n) is int`` on
+        # the establishing operation, except ``ronɣ``, whose helper is the check.
+        # ``n * 2`` draws no fact: only the right object is a number.
+        cases = (
+            ("^xe-n-1-mɒɣg.", "!5-f.", 6, 1),
+            ("^xe-n-2-χɬkevk.", "!8-f.", 9, 1),
+            ("^xe-n-2-geft.", "!5-f.", 6, 1),
+            ("^xe-n-2-lu'f.", "!3-f.", 4, 1),
+            ("^xe-n-ķus'ər.", "!3-f.", 4, 1),
+            ("^xe-n-əxķus'ər.", "!5-f.", 6, 1),
+            ("^xe-n-2-grmɒɣg.", "!1-f.", 2, 1),
+            ("^xe-n-2-korxgr.", "!4-f.", 5, 1),
+            ("^xe-n-1-babg.", "!5-f.", 6, 1),
+            ("^xe-2-n-tøwp.", "!4-f.", 5, 1),
+            ("^xe-n-ronɣ.", "!3-f.", 4, 0),
+            ("^xe-n-2-tøwp.", "!3-f.", 4, 2),
+        )
+        for setup, call, result, guards in cases:
+            source = f"^ťe-n-f:\n    {setup}\n    ^lo-n-1-babg-'iţpənn.\n{call}\n"
+            with self.subTest(setup=setup):
+                py = compile_to_python(parse(source))
+                self.assertEqual(py.count("type(n) is int"), guards, py)
+                self._agree_source(source, _spoken_number(result), None, None)
+        both = "^ťe-a-b-f:\n    ^xe-a-b-mɒɣg.\n    ^lo-a-b-babg-'iţpənn.\n!6-1-f.\n"
+        py = compile_to_python(parse(both))
+        self.assertEqual(py.count("type(a) is int"), 1, py)
+        self.assertEqual(py.count("type(b) is int"), 1, py)
+        self._agree_source(both, "7\n", None, None)
+        ordered = "^ťe-a-b-f:\n    ^xe-a-1-mɒɣg.\n    ^xe-a-b-grmɒɣg.\n    ^lo-b-1-babg-'iţpənn.\n!3-4-f.\n"
+        py = compile_to_python(parse(ordered))
+        self.assertEqual(py.count("type(a) is int"), 1, py)
+        self.assertEqual(py.count("type(b) is int"), 1, py)
+        self._agree_source(ordered, "5\n", None, None)
+        known_local = "^ťe-n-f:\n    ^xe-1-s-ţə''.\n    ^xe-s-n-grmɒɣg.\n    ^lo-n-1-babg-'iţpənn.\n!4-f.\n"
+        py = compile_to_python(parse(known_local))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self._agree_source(known_local, "5\n", None, None)
+        same = "^ťe-n-f:\n    ^lo-n-1-mɒɣg-n-2-mɒɣg-babg-'iţpənn.\n!5-f.\n"
+        py = compile_to_python(parse(same))
+        self.assertIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 2,", py)
+        self._agree_source(same, "7\n", None, None)
+
+    def test_first_dominating_check_still_names_the_bad_value(self) -> None:
+        kinds = (
+            ('"ab"', _TEXT),
+            ("əxbytp", _TRUTH),
+            ("0-ťewn", _LIST),
+            ("0-tekt", _BOOK),
+            ("əixiww", _VOID),
+        )
+        for value, kind in kinds:
+            source = _FIB + f"!{value}-fib.\n"
+            message = f"'grmɒɣg' cannot order {kind} and {_NUM}"
+            with self.subTest(value=value):
+                self._agree_source(source, "", message, _line(source, "^ba-n-2-grmɒɣg"))
+
+    def test_a_fact_inside_one_block_does_not_escape(self) -> None:
+        branch = (
+            "^ťe-n-f:\n"
+            "    ^ba-0:\n"
+            "        ^xe-n-0-mɒɣg.\n"
+            "        ^xe-n-1-mɒɣg.\n"
+            "    ^qit:\n"
+            "        ^lo-n-3-mɒɣg-'iţpənn.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(branch + "!5-f.\n"))
+        self.assertNotIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 3,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(branch + "!5-f.\n", "2\n", None, None)
+        self._agree_source(branch + '!"a"-f.\n', "", _need("mɒɣg", _TEXT), _line(branch, "^lo-n-3-mɒɣg"))
+        loop = (
+            "^ťe-n-f:\n"
+            "    ^xe-1-i-ţə''.\n"
+            "    ^baxuφ-i:\n"
+            "        ^xe-n-0-mɒɣg.\n"
+            "        ^xe-n-1-mɒɣg.\n"
+            "        ^xe-0-i-ţə''.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(loop + "!5-f.\n"))
+        self.assertNotIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 0,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(loop + "!5-f.\n", "1\n", None, None)
+        skipped = "^ťe-n-f:\n    ^xe-0-i-ţə''.\n    ^baxuφ-i:\n        ^xe-n-0-mɒɣg.\n    ^lo-n-1-mɒɣg-'iţpənn.\n"
+        self._agree_source(skipped + '!"a"-f.\n', "", _need("mɒɣg", _TEXT), _line(skipped, "^lo-n-1-mɒɣg"))
+        tried = (
+            "^ťe-n-f:\n"
+            "    ^baqilx:\n"
+            "        ^xe-n-0-mɒɣg.\n"
+            "        ^xe-n-1-mɒɣg.\n"
+            "    ^qit:\n"
+            "        ^lo-n-3-mɒɣg-'iţpənn.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(tried + "!5-f.\n"))
+        self.assertNotIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 3,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(tried + "!5-f.\n", "1\n", None, None)
+        self._agree_source(tried + '!"a"-f.\n', "", _need("mɒɣg", _TEXT), _line(tried, "^lo-n-3-mɒɣg"))
+        handler = (
+            "^ťe-n-f:\n"
+            "    ^baqilx:\n"
+            "        ^xe-1-0-χɬkevk.\n"
+            "    ^qit:\n"
+            "        ^xe-n-0-mɒɣg.\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(handler + "!5-f.\n"))
+        self.assertNotIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 0,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(handler + "!5-f.\n", "4\n", None, None)
+        self._agree_source(handler + '!"a"-f.\n', "", _need("mɒɣg", _TEXT), _line(handler, "^xe-n-0-mɒɣg"))
+        before = (
+            "^ťe-n-f:\n    ^xe-n-2-grmɒɣg.\n    ^baqilx:\n        ^xe-1-0-χɬkevk.\n    ^qit:\n        ^lo-n-1-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(before + "!4-f.\n"))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertNotIn("_sub(", py)
+        self._agree_source(before + "!4-f.\n", "3\n", None, None)
+        self._agree_source(
+            before + '!"a"-f.\n',
+            "",
+            f"'grmɒɣg' cannot order {_TEXT} and {_NUM}",
+            _line(before, "^xe-n-2-grmɒɣg"),
+        )
+
+    def test_a_condition_fact_covers_both_branches_and_the_loop(self) -> None:
+        branched = (
+            "^ťe-n-f:\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^xe-n-1-mɒɣg.\n"
+            "    ^qit:\n"
+            "        ^xe-n-3-mɒɣg.\n"
+            "    ^lo-n-4-babg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(branched + "!1-f.\n"))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertNotIn("_sub(", py)
+        self.assertNotIn("_add(n,", py)
+        self._agree_source(branched + "!1-f.\n", "5\n", None, None)
+        self._agree_source(branched + "!5-f.\n", "9\n", None, None)
+        self._agree_source(
+            branched + '!"a"-f.\n',
+            "",
+            f"'grmɒɣg' cannot order {_TEXT} and {_NUM}",
+            _line(branched, "^ba-n-2-grmɒɣg"),
+        )
+        loop = "^ťe-n-f:\n    ^baxuφ-n-2-grmɒɣg:\n        ^lo-n-1-mɒɣg-'iţpənn.\n    ^lo-n-4-babg-'iţpənn.\n"
+        py = compile_to_python(parse(loop + "!5-f.\n"))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertNotIn("_sub(n,", py)
+        self.assertNotIn("_add(n,", py)
+        self._agree_source(loop + "!1-f.\n", "0\n", None, None)
+        self._agree_source(loop + "!5-f.\n", "9\n", None, None)
+        walked = "^ťe-n-f:\n    ^aχəw'-i-dl-n-ronɣ:\n        ^xe-i-0-babg.\n    ^lo-n-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(walked + "!3-f.\n"))
+        self.assertNotIn("type(n) is int", py)
+        self.assertIn("(n + 1)", py)
+        self.assertIn("_range(", py)
+        self._agree_source(walked + "!3-f.\n", "4\n", None, None)
+        self._agree_source(walked + '!"a"-f.\n', "", _need("ronɣ", _TEXT), _line(walked, "^aχəw'"))
+
+    def test_a_reassigned_parameter_keeps_every_test(self) -> None:
+        plain = (
+            "^ťe-n-f:\n    ^ba-n-2-grmɒɣg:\n        ^lo-n-1-mɒɣg-'iţpənn.\n    ^xe-\"a\"-n-ţə''.\n    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(plain + "!1-f.\n"))
+        self.assertIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(plain + "!1-f.\n", "0\n", None, None)
+        self._agree_source(plain + "!5-f.\n", "", _need("mɒɣg", _TEXT), _line(plain, "^lo-n-4-mɒɣg"))
+        handled = (
+            "^ťe-n-f:\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            "    ^baqilx:\n"
+            "        ^xe-1-0-χɬkevk.\n"
+            "    ^qit:\n"
+            "        ^xe-\"a\"-n-ţə''.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(handled + "!1-f.\n"))
+        self.assertIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(handled + "!1-f.\n", "0\n", None, None)
+        self._agree_source(handled + "!5-f.\n", "", _need("mɒɣg", _TEXT), _line(handled, "^lo-n-4-mɒɣg"))
+        walked = (
+            "^ťe-n-f:\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            '    ^aχəw\'-n-dl-"ab":\n'
+            "        ^xe-0.\n"
+            "    ^lo-n-4-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(walked + "!1-f.\n"))
+        self.assertIn("_sub(n, 1,", py)
+        self.assertIn("_sub(n, 4,", py)
+        self._agree_source(walked + "!1-f.\n", "0\n", None, None)
+        self._agree_source(walked + "!5-f.\n", "", _need("mɒɣg", _TEXT), _line(walked, "^lo-n-4-mɒɣg"))
+        asked = "^ťe-n-f:\n    ^ba-n-2-grmɒɣg:\n        ^lo-n-1-mɒɣg-'iţpənn.\n    ?n.\n"
+        py = compile_to_python(parse(asked + "!1-f.\n"))
+        self.assertIn("_sub(n, 1,", py)
+        self._agree_source(asked + "!1-f.\n", "0\n", None, None)
+
+    def test_a_captured_parameter_and_a_past_read_keep_their_tests(self) -> None:
+        written = (
+            "^ťe-n-f:\n"
+            "    ^ťe-inner:\n"
+            "        ^xe-\"a\"-n-ţə''.\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            "    ^xe-inner.\n"
+            "    ^lo-n-4-babg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(written + "!5-f.\n"))
+        self.assertIn("_sub(n, 1,", py)
+        self.assertIn("_add(n, 4,", py)
+        self._agree_source(written + "!1-f.\n", "0\n", None, None)
+        self._agree_source(written + "!5-f.\n", "", f"cannot add {_TEXT} and {_NUM}", _line(written, "^lo-n-4-babg"))
+        past = (
+            "^ťe-n-outer:\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^lo-n-'iţpənn.\n"
+            "    ^ťe-inner:\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            "        ^'u-7-n-ţə''.\n"
+            "    ^lo-n-1-babg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(past + "!4-outer.\n"))
+        self.assertIn("_sub(", py)
+        self.assertIn("_add(n, 1,", py)
+        self._agree_source(past + "!4-outer.\n", "5\n", None, None)
+        shadow = (
+            "^ťe-n-outer:\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^xe-0.\n"
+            "    ^ťe-n-inner:\n"
+            "        ^lo-n-1-mɒɣg-'iţpənn.\n"
+            '    ^lo-"a"-inner-\'iţpənn.\n'
+        )
+        py = compile_to_python(parse(shadow + "!1-outer.\n"))
+        self.assertIn("_sub(", py)
+        self._agree_source(shadow + "!1-outer.\n", "", _need("mɒɣg", _TEXT), _line(shadow, "^lo-n-1-mɒɣg"))
+        untouched = (
+            "^ťe-n-f:\n"
+            "    ^ťe-g:\n"
+            "        ^lo-1-'iţpənn.\n"
+            "    ^ba-n-2-grmɒɣg:\n"
+            "        ^lo-n-'iţpənn.\n"
+            "    ^lo-n-1-mɒɣg-'iţpənn.\n"
+        )
+        py = compile_to_python(parse(untouched + "!4-f.\n"))
+        self.assertNotIn("_sub(n,", py)
+        self._agree_source(untouched + "!4-f.\n", "3\n", None, None)
+
+    def test_add_and_times_draw_no_fact_without_a_proven_partner(self) -> None:
+        added = "^ťe-a-b-f:\n    ^xe-a-b-babg.\n    ^lo-a-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(added + '!"a"-"b"-f.\n'))
+        self.assertEqual(py.count("type(a) is int"), 2, py)
+        self.assertEqual(py.count("type(b) is int"), 1, py)
+        self._agree_source(added + '!"a"-"b"-f.\n', "", f"cannot add {_TEXT} and {_NUM}", _line(added, "^lo-a-1-babg"))
+        self._agree_source(
+            added + "!1-1-ťewn-2-1-ťewn-f.\n",
+            "",
+            f"cannot add {_LIST} and {_NUM}",
+            _line(added, "^lo-a-1-babg"),
+        )
+        joined = "^ťe-a-b-f:\n    ^lo-a-b-babg-'iţpənn.\n"
+        self._agree_source(joined + '!"a"-"b"-f.\n', "ab\n", None, None)
+        self._agree_source(joined + "!1-1-ťewn-2-1-ťewn-f.\n", "1-2-2-ťewn\n", None, None)
+        repeated = "^ťe-a-n-f:\n    ^xe-n-0-mɒɣg.\n    ^lo-a-n-tøwp-'iţpənn.\n"
+        py = compile_to_python(parse(repeated + '!"ab"-2-f.\n'))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertIn("type(a) is int", py)
+        self._agree_source(repeated + '!"ab"-2-f.\n', "abab\n", None, None)
+        self._agree_source(repeated + "!1-1-ťewn-2-f.\n", "1-1-2-ťewn\n", None, None)
+        self._agree_source(repeated + "!3-4-f.\n", "0c\n", None, None)
+        self._agree_source(
+            repeated + "!əxbytp-2-f.\n",
+            "",
+            f"cannot multiply {_TRUTH} and {_NUM}",
+            _line(repeated, "^lo-a-n-tøwp"),
+        )
+        later = "^ťe-a-n-f:\n    ^xe-n-0-mɒɣg.\n    ^xe-a-n-tøwp.\n    ^lo-a-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(later + '!"z"-2-f.\n'))
+        self.assertEqual(py.count("type(a) is int"), 2, py)
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self._agree_source(later + '!"z"-2-f.\n', "", f"cannot add {_TEXT} and {_NUM}", _line(later, "^lo-a-1-babg"))
+        proven_left = "^ťe-a-b-f:\n    ^xe-a-0-mɒɣg.\n    ^xe-a-b-tøwp.\n    ^lo-b-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(proven_left + "!3-4-f.\n"))
+        self.assertEqual(py.count("type(a) is int"), 1, py)
+        self.assertEqual(py.count("type(b) is int"), 1, py)
+        self._agree_source(proven_left + "!3-4-f.\n", "5\n", None, None)
+
+    def test_an_assert_message_does_not_prove_the_parameter(self) -> None:
+        # The message is ``n - 1``. The condition is a truth value, so it
+        # proves nothing about n. The later use keeps its kind test.
+        source = "^ťe-n-f:\n    ^ǩaπa-əxbytp,n-1-mɒɣg.\n    ^lo-n-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(source))
+        self.assertEqual(py.count("type(n) is int"), 2, py)
+        self.assertIn("_add(n, 1,", py)
+
+    def test_an_assert_condition_proves_the_parameter(self) -> None:
+        # The condition compares n with a number, so the later use loses its test.
+        source = "^ťe-n-f:\n    ^ǩaπa-n-2-grmɒɣg.\n    ^lo-n-1-babg-'iţpənn.\n"
+        py = compile_to_python(parse(source))
+        self.assertEqual(py.count("type(n) is int"), 1, py)
+        self.assertNotIn("_add(n,", py)
+        self.assertIn("(n + 1)", py)
+
+    def test_persistent_session_keeps_parameter_checks(self) -> None:
+        session = compile_to_python(parse(_FIB + "!6-fib.\n"), persist=True)
+        self.assertEqual(session.count("type(n) is int"), 3, session)
+        self.assertIn("_sub(n, 1,", session)
+        self.assertIn("_sub(n, 2,", session)
+        lines = [
+            "^ťe-n-fib:",
+            "    ^ba-n-2-grmɒɣg:",
+            "        ^lo-n-'iţpənn.",
+            "    ^lo-n-1-mɒɣg-fib-n-2-mɒɣg-fib-babg-'iţpənn.",
+            "",
+            "!6-fib.",
+            '!"ab"-fib.',
+            ".quit",
+        ]
+        compiled = _repl(lines, treewalk=False)
+        walked = _repl(lines, treewalk=True)
+        self.assertEqual(compiled, walked)
+        self.assertIn("8\n", compiled)
+        self.assertIn(f"'grmɒɣg' cannot order {_TEXT} and {_NUM}", compiled)
 
     def _agree_source(self, source: str, stdout: str, message: str | None, line: int | None) -> None:
         compiled, walked = run_both(source)

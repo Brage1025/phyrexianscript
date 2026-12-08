@@ -18,7 +18,7 @@ Start here, then pick the page that matches the job.
 | See known issues and how decisions are made | [roadmap.md](roadmap.md) |
 | See what changed | [../CHANGELOG.md](../CHANGELOG.md) |
 
-φyrx is Turing-complete in the ordinary sense: unbounded lists, `baxuφ`, and recursive `ťe` run a Turing machine (`examples/11_machine.phyx`). The toolchain compiles each program to CPython. An ability becomes a Python function, and arithmetic on a name keeps a kind guard, so a bad kind is still a Phyrexian fault. `PHYX_TREEWALK=1` walks the tree instead.
+φyrx is Turing-complete in the ordinary sense: unbounded lists, `baxuφ`, and recursive `ťe` run a Turing machine (`examples/11_machine.phyx`). The toolchain compiles each program to CPython. An ability becomes a Python function, and the kind test is left out for an integer literal, for a number-only local, and for a parameter that an earlier operation in the same ability has already accepted as a number; every other name keeps its test, so a bad kind is still a Phyrexian fault. `PHYX_TREEWALK=1` walks the tree instead.
 
 The standard library is φyrx: `phyx/lib/` is on the `bukð` search path. `python -m phyx test` runs tests written in φyrx (`ǩaπa` is the assertion; a sibling `.expected` file is exact stdout). `python -m phyx lookup` searches the lexicon without a fetch.
 

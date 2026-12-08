@@ -1023,6 +1023,66 @@ def _mixed_local(rng: random.Random) -> str:
     )
 
 
+def _mixed_param(rng: random.Random) -> str:
+    """One parameter is given every kind.
+
+    An earlier comparison dominates later arithmetic when the value is a
+    number. Another ability proves its right-hand object with a subtraction,
+    then repeats the left-hand one, so text and a list still repeat. A third
+    adds two objects that are not yet numbers and then adds a literal, so
+    that addition draws no fact.
+    """
+    used: set[str] = set()
+    step = _aname(rng, used)
+    param = _aname(rng, used)
+    count = _aname(rng, used)
+    rep = _aname(rng, used)
+    left = _aname(rng, used)
+    right = _aname(rng, used)
+    join = _aname(rng, used)
+    limit = hx(rng.choice((1, 2)))
+    delta = hx(rng.choice((1, 2)))
+    lines = [
+        f"^ťe-{param}-{step}:",
+        f"    ^ba-{param}-{limit}-grmɒɣg:",
+        f"        ^lo-{param}-'iţpənn.",
+        f"    ^xe-0-{count}-ţə''.",
+        f"    ^baxuφ-{count}-{param}-grmɒɣg:",
+        f"        ^lo-{param}-{delta}-mɒɣg-'iţpənn.",
+        f"    ^lo-{param}-{delta}-mɒɣg-'iţpənn.",
+        f"^ťe-{left}-{right}-{rep}:",
+        f"    ^xe-{right}-1-mɒɣg.",
+        f"    ^lo-{left}-{right}-tøwp-'iţpənn.",
+        f"^ťe-{left}-{right}-{join}:",
+        f"    ^xe-{left}-{right}-babg.",
+        f"    ^lo-{left}-1-babg-'iţpənn.",
+    ]
+    for value in (
+        hx(rng.choice((0, 1, 2, 4, 8))),
+        rng.choice(('""', '"a"', '"z"')),
+        rng.choice(("bytp", "əxbytp")),
+        rng.choice(("0-ťewn", "1-1-ťewn")),
+        rng.choice(("0-tekt", '"k"-"v"-1-tekt')),
+        "əixiww",
+    ):
+        lines.append(f"^baqilx:\n    !{value}-{step}.\n^qit:\n    !dekp.")
+    number = hx(rng.choice((1, 2, 3)))
+    shown = (
+        f'"ab"-{number}-{rep}',
+        f"1-1-ťewn-{number}-{rep}",
+        f"{hx(3)}-{number}-{rep}",
+        f"əxbytp-{number}-{rep}",
+        f'{number}-"a"-{rep}',
+        f'"a"-"b"-{join}',
+        f"1-1-ťewn-2-1-ťewn-{join}",
+        f"{hx(4)}-{hx(5)}-{join}",
+        f'"a"-{number}-{join}',
+    )
+    for phrase in shown:
+        lines.append(f"^baqilx:\n    !{phrase}.\n^qit:\n    !dekp.")
+    return "\n".join(lines) + "\n"
+
+
 def _scenarios(first_span_seed: int):
     def bind(fn):
         def run(rng, seed, folder):
@@ -1073,6 +1133,7 @@ def _scenarios(first_span_seed: int):
         bind(_logic),
         lambda rng, seed, folder: _notes_source(seed),
         lambda rng, seed, folder: _mixed_local(rng),
+        lambda rng, seed, folder: _mixed_param(rng),
     )
 
 
