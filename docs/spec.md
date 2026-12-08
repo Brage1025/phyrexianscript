@@ -86,7 +86,7 @@ Sentences run in order. `ťe` names are visible throughout the file (and in file
 - `aχəw'-ITEM-dl-COLLECTION` — for each.
 - `ťe` — define an ability. `'iţpənn` returns. Missing return yields void. `'iţpənn` outside an ability is a grammar fault on that line.
 - `lups` leaves the innermost `baxuφ` or `aχəw'` written in the same ability. `ɢnagɮ` skips to its next turn. Either word outside such a loop is a grammar fault on that line. A loop that only calls the ability does not make the word legal.
-- `ǩaπa` — assert; a false condition is a runtime fault.
+- `ǩaπa` — assert; a false condition is a runtime fault. The message is evaluated only when the condition is false, after the condition.
 - `baqilx` / `qit` — try / catch. `dekp` is the blame in the handler.
 - `!` — speak each value, separated by a space, then a newline. Numbers are hexadecimal.
 - `?` — ask; store the line in the last name.

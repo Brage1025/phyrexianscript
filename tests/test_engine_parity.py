@@ -909,6 +909,85 @@ class EngineBugTests(unittest.TestCase):
             raise AssertionError(f"compiled engine and tree-walker disagree\ncompiled: {compiled!r}\ntree-walker: {walked!r}")
 
 
+_BIND_Y = "bind it first: ^xe-VALUE-y-ţə''.  Or run `python -m phyx words` for the lexicon."
+
+
+class AssertMessageTests(unittest.TestCase):
+    """An assert message runs only when the condition is false, after the condition."""
+
+    def _agree(self, source, expected, *, persistent=False):
+        compiled, walked = run_both(source, persistent=persistent)
+        self.assertEqual(
+            compiled,
+            walked,
+            f"compiled engine and tree-walker disagree\ncompiled: {compiled!r}\ntree-walker: {walked!r}",
+        )
+        self.assertEqual(walked, expected, source)
+        assertParity(source, persistent=persistent)
+
+    def test_passing_assert_skips_a_message_that_would_fault(self):
+        self._agree('^ǩaπa-1-1-ǆ\'ynpp,"ab"-1-mɒɣg.\n!"after".\n', ("after\n", None))
+        # A checked load in the message is a statement too, and it stays in the failure branch.
+        self._agree('^ǩaπa-1-1-ǆ\'ynpp,y.\n!"after".\n', ("after\n", None))
+
+    def test_passing_assert_skips_a_side_effect(self):
+        source = "^xe-0-z-ţə''.\n^ǩaπa-1-1-ǆ'ynpp,z-1-babg-z-ţə''.\n!z.\n"
+        self._agree(source, ("0\n", None))
+
+    def test_failing_assert_message_is_the_same_text(self):
+        cases = (
+            ('^ǩaπa-bytp,"nope".\n', "ǩaπa (must) was not satisfied: nope", 1),
+            ("^ǩaπa-bytp,2-1-babg.\n", "ǩaπa (must) was not satisfied: 3", 1),
+            ('^ǩaπa-bytp,"a"-"b"-babg.\n', "ǩaπa (must) was not satisfied: ab", 1),
+            ("^xe-\"hi\"-z-ţə''.\n^ǩaπa-bytp,z.\n", "ǩaπa (must) was not satisfied: hi", 2),
+        )
+        for source, message, line in cases:
+            self._agree(source, ("", ("RuntimeFault", message, line, None)))
+
+    def test_condition_fault_wins_over_a_message_fault(self):
+        source = '^ǩaπa-"ab"-1-mɒɣg,1-0-χɬkevk.\n'
+        fault = (
+            "RuntimeFault",
+            "'mɒɣg' needs a number, got rukx (text)",
+            1,
+            None,
+        )
+        self._agree(source, ("", fault))
+
+    def test_name_assigned_in_a_message_is_bound_only_when_it_ran(self):
+        passing = "^ǩaπa-1-1-ǆ'ynpp,1-y-ţə''.\n!y.\n"
+        unknown = ("RuntimeFault", "unknown word 'y'", 2, _BIND_Y)
+        self._agree(passing, ("", unknown))
+        caught = "^baqilx:\n    ^ǩaπa-bytp,7-y-ţə''.\n!y.\n"
+        self._agree(caught, ("7\n", None))
+        # The same local, inside an ability, must not surface as UnboundLocalError.
+        in_ability = "^ťe-f:\n    ^ǩaπa-1-1-ǆ'ynpp,1-y-ţə''.\n    !y.\n^xe-f.\n"
+        self._agree(in_ability, ("", ("RuntimeFault", "unknown word 'y'", 3, _BIND_Y)))
+        caught_inside = "^ťe-f:\n    ^baqilx:\n        ^ǩaπa-bytp,7-y-ţə''.\n    !y.\n^xe-f.\n"
+        self._agree(caught_inside, ("7\n", None))
+
+    def test_assert_inside_an_ability_a_loop_and_a_try(self):
+        ability = '^ťe-f:\n    ^ǩaπa-1-1-ǆ\'ynpp,"ab"-1-mɒɣg.\n    !"inside".\n^xe-f.\n!"after".\n'
+        self._agree(ability, ("inside\nafter\n", None))
+        loop = "^xe-0-z-ţə''.\n^aχəw'-i-dl-2-ronɣ:\n    ^ǩaπa-1-1-ǆ'ynpp,z-1-babg-z-ţə''.\n!z.\n"
+        self._agree(loop, ("0\n", None))
+        tried = '^baqilx:\n    ^ǩaπa-1-1-ǆ\'ynpp,"ab"-1-mɒɣg.\n    !"inside".\n^qit:\n    !"caught".\n!"after".\n'
+        self._agree(tried, ("inside\nafter\n", None))
+
+    def test_persistent_session_skips_the_message(self):
+        faulting = '^ǩaπa-1-1-ǆ\'ynpp,"ab"-1-mɒɣg.\n!"after".\n'
+        self._agree(faulting, ("after\n", None), persistent=True)
+        side = "^xe-0-z-ţə''.\n^ǩaπa-1-1-ǆ'ynpp,z-1-babg-z-ţə''.\n!z.\n"
+        self._agree(side, ("0\n", None), persistent=True)
+
+    def test_message_can_call_a_user_ability(self):
+        passing = '^ťe-f:\n    !"ran".\n    ^lo-1-\'iţpənn.\n^ǩaπa-1-1-ǆ\'ynpp,f.\n!"after".\n'
+        self._agree(passing, ("after\n", None))
+        failing = '^ťe-msg:\n    !"ran".\n    ^lo-"no"-\'iţpənn.\n^ǩaπa-bytp,msg.\n'
+        fault = ("RuntimeFault", "ǩaπa (must) was not satisfied: no", 4, None)
+        self._agree(failing, ("ran\n", fault))
+
+
 class PersistentFaultChainTests(unittest.TestCase):
     """A fault inside an ability defined in an earlier sentence names that ability."""
 

@@ -1521,18 +1521,18 @@ class Emitter:
             self.indent -= 1
             return
         if isinstance(stmt, ast.Assert):
+            # The condition runs first. The message, and every temporary or
+            # checked load it needs, runs only inside the failure branch.
+            cond = self.expr(stmt.cond, scope, bind=False)
+            self.emit(f"if not ({cond}):")
+            self.indent += 1
             msg = ""
             if stmt.message is not None:
                 m = self.expr(stmt.message, scope)
                 msg = f" + ': ' + to_text({m})"
-            cond = self.expr(stmt.cond, scope, bind=False)
-            self.emit(f"if not ({cond}):")
-            self.indent += 1
             self.emit(f"raise RuntimeFault('ǩaπa (must) was not satisfied'{msg}, {stmt.line})")
             self.indent -= 1
-            # The tree-walker evaluates the message only when the assertion
-            # fails, so a message establishes no fact. The compiled engine
-            # still evaluates the message eagerly; that gap is separate.
+            # The message runs only when the assertion fails, so it establishes no fact.
             self._learn([stmt.cond], scope)
             return
         if isinstance(stmt, ast.Try):
@@ -1997,7 +1997,9 @@ class Emitter:
         if isinstance(stmt, ast.Assert):
             proven = self._mark_expr(stmt.cond, scope, proven)
             if stmt.message is not None:
-                proven = self._mark_expr(stmt.message, scope, proven)
+                # The message runs only on failure, and that path raises, so
+                # a name it assigns is not proven for a later read.
+                self._mark_expr(stmt.message, scope, proven)
             return proven
         if isinstance(stmt, ast.Try):
             body_p = self._mark_block(stmt.body, scope, proven, skip_funcs=False)

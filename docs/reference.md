@@ -101,6 +101,8 @@ The first word after `^` selects the sentence. If it is omitted, it is `xe`. `!`
 ^qit: body                 catch; the blame is bound to dekp
 ```
 
+The message is evaluated only when the condition is false, after the condition.
+
 **Loops.** `lups` (stop) leaves the loop. `ɢnagɮ` (next) skips to the next turn. The loop has to be a `baxuφ` or `aχəw'` in the same ability; a caller that is in a loop does not count. Outside one, either word is a grammar fault on that line, with a hint. `aχəw'` walks a list, the keys of a book, or the characters of text. The item name remains bound after the loop (to the last item). `'u` constants cannot be overwritten by the loop variable.
 
 **Try.** `baqilx` without a following `qit` *ignores* the mistake and continues. With `qit`, `dekp` holds the raised value (for `ɬšeɴazv`) or the fault message (for runtime faults). A legal `lups` / `'iţpənn` / `ɢnagɮ` is not a mistake; it passes through `baqilx`. `'iţpənn` outside an ability is a grammar fault, so `baqilx` never sees it.
