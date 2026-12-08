@@ -241,6 +241,12 @@ _INT_ONLY_UNARY = frozenset({"ķus'ər", "əxķus'ər"})
 # babg / tøwp return a number when both objects are already numbers.
 # They can also join text or repeat a list, so the arguments decide.
 _INT_IF_INT_BIN = frozenset({"babg", "tøwp"})
+# A return from these proves the named operands were numbers. ``babg``,
+# ``grmɒɣg`` and ``korxgr`` prove the other operand only when one operand is
+# already a number. ``tøwp`` proves the right operand only when the left one is.
+_FACT_BOTH = frozenset({"mɒɣg", "χɬkevk", "geft", "lu'f"})
+_FACT_ONE = frozenset({"ķus'ər", "əxķus'ər", "ronɣ"})
+_FACT_EITHER = frozenset({"babg", "grmɒɣg", "korxgr"})
 _PLAIN_BIN = {
     "babg": "+",
     "mɒɣg": "-",
@@ -255,10 +261,11 @@ def _provably_int(expr: ast.Expr, numbers: set[str] | None = None) -> bool:
     """True when ``expr`` yields a number or raises ``RuntimeFault``.
 
     An integer literal is a number (a truth literal is not: ``bool`` is its
-    own kind). A name is a number only when ``numbers`` says the binding is
-    number-only. ``mɒɣg``, ``χɬkevk``, ``geft``, ``lu'f``, ``ķus'ər`` and
-    ``əxķus'ər`` return a number whenever they return. ``babg`` and ``tøwp``
-    do too when both of their objects do. An assignment yields its value.
+    own kind). A name is a number when ``numbers`` says so: a number-only
+    local, or a parameter a dominating check has already accepted.
+    ``mɒɣg``, ``χɬkevk``, ``geft``, ``lu'f``, ``ķus'ər`` and ``əxķus'ər``
+    return a number whenever they return. ``babg`` and ``tøwp`` do too when
+    both of their objects do. An assignment yields its value.
     """
     known = numbers if numbers is not None else set()
     if isinstance(expr, ast.Literal) and type(expr.value) is int:
@@ -288,7 +295,8 @@ def _int_literal(expr: ast.Expr) -> bool:
 def _operand_kind_test(py: str, expr: ast.Expr, numbers: set[str] | None = None) -> str | None:
     """``type(py) is int``, or nothing when that test cannot fail.
 
-    An integer literal is already a number, and so is a number-only local.
+    An integer literal is already a number, and so is a name in ``numbers``
+    (a number-only local, or a parameter proven by a dominating check).
     The other operand keeps its test. A failing test still calls the helper,
     which names the first value that is not a number.
     """
@@ -557,6 +565,10 @@ class Scope:
     captured: set[str] = field(default_factory=set)
     # Plain locals of this ability whose every assignment is a number.
     number_only: set[str] = field(default_factory=set)
+    # Parameters a dominating check may treat as numbers. Empty when the
+    # ability assigns the parameter, a nested ability mentions it, or 'u
+    # can hide it. A persistent session leaves this empty.
+    stable_params: set[str] = field(default_factory=set)
     # Names this scope stores with a runtime "rebind or create local" check.
     dyn: set[str] = field(default_factory=set)
     box: str | None = None
@@ -591,6 +603,9 @@ class Emitter:
         self.lines: list[str] = []
         self.indent = 0
         self.n = 0
+        # Parameters the operation just emitted has already accepted.
+        # Reset for each ability. Not mutated in place: regions rebind it.
+        self.dominated: set[str] = set()
         self.const_anywhere: set[str] = set()
         self.ability_names: dict[str, str] = {}
         self.box_n = 0
@@ -979,6 +994,7 @@ class Emitter:
             if not isinstance(child, Scope):
                 continue
             child.number_only = self._number_only_locals(child, stmt.body)
+            child.stable_params = self._stable_params(child, stmt.body)
             self._seal_numbers(child)
 
     def _number_only_locals(self, scope: Scope, body: list[ast.Stmt]) -> set[str]:
@@ -1089,7 +1105,237 @@ class Emitter:
         return names
 
     def _numbers_here(self, scope: Scope) -> set[str]:
-        return self._numbers_visible(scope, scope.number_only)
+        names = self._numbers_visible(scope, scope.number_only)
+        if scope.stable_params and self.dominated:
+            names |= self.dominated & scope.stable_params
+        return names
+
+    def _stable_params(self, scope: Scope, body: list[ast.Stmt]) -> set[str]:
+        """Parameters whose kind a dominating check can trust for the whole ability.
+
+        An assignment anywhere, including a nested ability, a ``for`` item, an
+        input target, a handler name, or ``'u``, drops the parameter. A nested
+        ability that reads it does too: the read may go through ``'u``, and
+        the nested ability can run before the check.
+        """
+        if self.persist or scope.kind != "func" or not scope.params:
+            return set()
+        blocked: set[str] = set()
+
+        def block_assigned(name: str) -> None:
+            if name in scope.params:
+                blocked.add(name)
+
+        def walk_expr(expr: ast.Expr) -> None:
+            if isinstance(expr, ast.Assign):
+                walk_expr(expr.value)
+                if isinstance(expr.target, ast.Name):
+                    block_assigned(expr.target.name)
+                else:
+                    walk_expr(expr.target)
+                return
+            if isinstance(expr, (ast.Call, ast.UserCall)):
+                for arg in expr.args:
+                    walk_expr(arg)
+                return
+            if isinstance(expr, ast.Return) and expr.value is not None:
+                walk_expr(expr.value)
+
+        def walk_stmts(stmts: list[ast.Stmt]) -> None:
+            for stmt in stmts:
+                if isinstance(stmt, ast.FuncDef):
+                    self._block_nested_param(stmt, scope, blocked)
+                    continue
+                if isinstance(stmt, ast.ExprStmt):
+                    for expr in stmt.exprs:
+                        walk_expr(expr)
+                elif isinstance(stmt, ast.Print):
+                    for expr in stmt.exprs:
+                        walk_expr(expr)
+                elif isinstance(stmt, ast.Input):
+                    for expr in stmt.prompt:
+                        walk_expr(expr)
+                    if isinstance(stmt.target, ast.Name):
+                        block_assigned(stmt.target.name)
+                    else:
+                        walk_expr(stmt.target)
+                elif isinstance(stmt, ast.If):
+                    walk_expr(stmt.cond)
+                    walk_stmts(stmt.body)
+                    if stmt.orelse:
+                        walk_stmts(stmt.orelse)
+                elif isinstance(stmt, ast.While):
+                    walk_expr(stmt.cond)
+                    walk_stmts(stmt.body)
+                elif isinstance(stmt, ast.For):
+                    walk_expr(stmt.iterable)
+                    block_assigned(stmt.var)
+                    walk_stmts(stmt.body)
+                elif isinstance(stmt, ast.Assert):
+                    walk_expr(stmt.cond)
+                    if stmt.message is not None:
+                        walk_expr(stmt.message)
+                elif isinstance(stmt, ast.Try):
+                    walk_stmts(stmt.body)
+                    if stmt.handler:
+                        block_assigned(BLAME_WORD)
+                        walk_stmts(stmt.handler)
+
+        walk_stmts(body)
+        structural = set(scope.funs) | scope.const_names | scope.captured | scope.dyn | scope.late_const | {BLAME_WORD}
+        return {name for name in scope.params if name not in blocked and name not in structural}
+
+    def _block_nested_param(self, stmt: ast.FuncDef, owner: Scope, blocked: set[str]) -> None:
+        """A nested mention of ``owner``'s parameter disqualifies that parameter."""
+        child = getattr(stmt, "_phyx_scope", None)
+        if not isinstance(child, Scope):
+            return
+        for name in child.nonlocals:
+            if name in owner.params:
+                blocked.add(name)
+
+        def seen(name: str, sc: Scope) -> None:
+            if name in owner.params and sc.find(name) is owner:
+                blocked.add(name)
+
+        def walk_expr(expr: ast.Expr, sc: Scope) -> None:
+            if isinstance(expr, ast.Name):
+                seen(expr.name, sc)
+                return
+            if isinstance(expr, ast.Assign):
+                walk_expr(expr.value, sc)
+                if isinstance(expr.target, ast.Name):
+                    seen(expr.target.name, sc)
+                else:
+                    walk_expr(expr.target, sc)
+                return
+            if isinstance(expr, (ast.Call, ast.UserCall)):
+                for arg in expr.args:
+                    walk_expr(arg, sc)
+                return
+            if isinstance(expr, ast.Return) and expr.value is not None:
+                walk_expr(expr.value, sc)
+
+        def walk_stmts(stmts: list[ast.Stmt], sc: Scope) -> None:
+            for item in stmts:
+                if isinstance(item, ast.FuncDef):
+                    self._block_nested_param(item, owner, blocked)
+                    continue
+                if isinstance(item, ast.ExprStmt):
+                    for expr in item.exprs:
+                        walk_expr(expr, sc)
+                elif isinstance(item, ast.Print):
+                    for expr in item.exprs:
+                        walk_expr(expr, sc)
+                elif isinstance(item, ast.Input):
+                    for expr in item.prompt:
+                        walk_expr(expr, sc)
+                    if isinstance(item.target, ast.Name):
+                        seen(item.target.name, sc)
+                    else:
+                        walk_expr(item.target, sc)
+                elif isinstance(item, ast.If):
+                    walk_expr(item.cond, sc)
+                    walk_stmts(item.body, sc)
+                    if item.orelse:
+                        walk_stmts(item.orelse, sc)
+                elif isinstance(item, ast.While):
+                    walk_expr(item.cond, sc)
+                    walk_stmts(item.body, sc)
+                elif isinstance(item, ast.For):
+                    walk_expr(item.iterable, sc)
+                    seen(item.var, sc)
+                    walk_stmts(item.body, sc)
+                elif isinstance(item, ast.Assert):
+                    walk_expr(item.cond, sc)
+                    if item.message is not None:
+                        walk_expr(item.message, sc)
+                elif isinstance(item, ast.Try):
+                    walk_stmts(item.body, sc)
+                    if item.handler:
+                        seen(BLAME_WORD, sc)
+                        walk_stmts(item.handler, sc)
+
+        walk_stmts(stmt.body, child)
+
+    def _facts(self, expr: ast.Expr, scope: Scope) -> set[str]:
+        """Parameters ``expr`` proves, using facts already established."""
+        found: set[str] = set()
+        if scope.stable_params:
+            self._collect_facts(expr, self._numbers_here(scope), scope.stable_params, found)
+        return found
+
+    def _learn(self, exprs: list[ast.Expr], scope: Scope) -> None:
+        """Remember facts from a statement that has just been emitted.
+
+        The expressions were compiled against the previous set, so one
+        operand does not erase the check on its sibling.
+        """
+        if not scope.stable_params:
+            return
+        found: set[str] = set()
+        known = self._numbers_here(scope)
+        for expr in exprs:
+            self._collect_facts(expr, known, scope.stable_params, found)
+        if found:
+            self.dominated = self.dominated | found
+
+    def _collect_facts(self, expr: ast.Expr, known: set[str], eligible: set[str], found: set[str]) -> None:
+        if isinstance(expr, ast.Assign):
+            self._collect_facts(expr.value, known, eligible, found)
+            if not isinstance(expr.target, ast.Name):
+                self._collect_facts(expr.target, known, eligible, found)
+            return
+        if isinstance(expr, ast.Return):
+            if expr.value is not None:
+                self._collect_facts(expr.value, known, eligible, found)
+            return
+        if isinstance(expr, ast.UserCall):
+            for arg in expr.args:
+                self._collect_facts(arg, known, eligible, found)
+            return
+        if isinstance(expr, ast.Call):
+            for arg in expr.args:
+                self._collect_facts(arg, known, eligible, found)
+            self._facts_of_call(expr, known, eligible, found)
+
+    def _facts_of_call(self, expr: ast.Call, known: set[str], eligible: set[str], found: set[str]) -> None:
+        word = expr.verb.word
+        args = expr.args
+        if word in _FACT_BOTH and len(args) == 2:
+            self._note_param(args[0], eligible, found)
+            self._note_param(args[1], eligible, found)
+            return
+        if word in _FACT_ONE and len(args) == 1:
+            self._note_param(args[0], eligible, found)
+            return
+        if word == "tøwp" and len(args) == 2:
+            if _provably_int(args[0], known):
+                self._note_param(args[1], eligible, found)
+            return
+        if word in _FACT_EITHER and len(args) == 2:
+            if _provably_int(args[0], known):
+                self._note_param(args[1], eligible, found)
+            if _provably_int(args[1], known):
+                self._note_param(args[0], eligible, found)
+
+    def _note_param(self, expr: ast.Expr, eligible: set[str], found: set[str]) -> None:
+        if isinstance(expr, ast.Name) and expr.name in eligible:
+            found.add(expr.name)
+
+    def _dominated_block(
+        self,
+        stmts: list[ast.Stmt],
+        scope: Scope,
+        in_ability: bool,
+        loop_depth: int,
+        extra: set[str],
+    ) -> None:
+        """Emit ``stmts`` with ``extra`` facts. Facts learned inside stay inside."""
+        saved = self.dominated
+        self.dominated = saved | extra
+        self.emit_block(stmts, scope, False, in_ability, loop_depth)
+        self.dominated = saved | extra
 
     # -------------------------------------------------------------- emit
     def compile_program(self, program: list[ast.Stmt]) -> None:
@@ -1161,10 +1407,15 @@ class Emitter:
         if child.const_set:
             self.emit(f"{child.const_set} = set()")
             self.emit(f"{child.seen_set} = set()")
-        if not stmt.body:
-            self.emit("return None")
-        else:
-            self.emit_block(stmt.body, child, hoist=False, in_ability=True, loop_depth=0)
+        saved_dominated = self.dominated
+        self.dominated = set()
+        try:
+            if not stmt.body:
+                self.emit("return None")
+            else:
+                self.emit_block(stmt.body, child, hoist=False, in_ability=True, loop_depth=0)
+        finally:
+            self.dominated = saved_dominated
         self.indent -= 1
         impl = fn_id(stmt.name)
         if not child.needs_rt:
@@ -1193,6 +1444,7 @@ class Emitter:
         if isinstance(stmt, ast.ExprStmt):
             for e in stmt.exprs:
                 self.emit_expr_as_stmt(e, scope, in_ability, loop_depth)
+            self._learn(stmt.exprs, scope)
             return
         if isinstance(stmt, ast.Print):
             if not stmt.exprs:
@@ -1200,6 +1452,7 @@ class Emitter:
                 return
             parts = self._in_order(stmt.exprs, scope, True, [False] * len(stmt.exprs))
             self.emit(f"_rt.speak_values([{', '.join(parts)}], {stmt.line})")
+            self._learn(stmt.exprs, scope)
             return
         if isinstance(stmt, ast.Input):
             if stmt.prompt:
@@ -1209,32 +1462,39 @@ class Emitter:
                 prompt = '""'
             val = f"_rt.read_line({prompt})"
             self.store(stmt.target, val, scope, const=False, line=stmt.line)
+            self._learn(stmt.prompt, scope)
             return
         if isinstance(stmt, ast.If):
+            # The condition is compiled before its own facts are recorded, so
+            # its check stays. Both branches and the code after see those facts.
+            gained = self._facts(stmt.cond, scope)
             cond = self.expr(stmt.cond, scope, bind=False)
             if stmt.negate:
                 self.emit(f"if not ({cond}):")
             else:
                 self.emit(f"if {cond}:")
             self.indent += 1
-            self.emit_block(stmt.body, scope, False, in_ability, loop_depth)
+            self._dominated_block(stmt.body, scope, in_ability, loop_depth, gained)
             self.indent -= 1
             if stmt.orelse is not None:
                 self.emit("else:")
                 self.indent += 1
-                self.emit_block(stmt.orelse, scope, False, in_ability, loop_depth)
+                self._dominated_block(stmt.orelse, scope, in_ability, loop_depth, gained)
                 self.indent -= 1
             return
         if isinstance(stmt, ast.While):
             # A guard that mentions a call twice would bind it. That binding
             # has to sit inside the loop, so try the condition once: if it
             # needed statements, throw them away and emit them each turn.
+            # The condition runs at least once, so its facts cover the body
+            # and whatever follows the loop. The condition keeps its own check.
+            gained = self._facts(stmt.cond, scope)
             mark = len(self.lines)
             cond = self.expr(stmt.cond, scope, bind=False)
             if len(self.lines) == mark:
                 self.emit(f"while {cond}:")
                 self.indent += 1
-                self.emit_block(stmt.body, scope, False, in_ability, loop_depth + 1)
+                self._dominated_block(stmt.body, scope, in_ability, loop_depth + 1, gained)
                 self.indent -= 1
                 return
             del self.lines[mark:]
@@ -1245,16 +1505,19 @@ class Emitter:
             self.indent += 1
             self.emit("break")
             self.indent -= 1
-            self.emit_block(stmt.body, scope, False, in_ability, loop_depth + 1)
+            self._dominated_block(stmt.body, scope, in_ability, loop_depth + 1, gained)
             self.indent -= 1
             return
         if isinstance(stmt, ast.For):
+            # The iterable runs once before the body, including when the
+            # body never repeats. Facts from it cover the body and the code after.
+            gained = self._facts(stmt.iterable, scope)
             it = self.tmp()
             xs = self.expr(stmt.iterable, scope)
             self.emit(f"for {it} in _walk({xs}, {stmt.line}):")
             self.indent += 1
             self.store_name(stmt.var, it, scope, const=False, line=stmt.line)
-            self.emit_block(stmt.body, scope, False, in_ability, loop_depth + 1)
+            self._dominated_block(stmt.body, scope, in_ability, loop_depth + 1, gained)
             self.indent -= 1
             return
         if isinstance(stmt, ast.Assert):
@@ -1267,13 +1530,19 @@ class Emitter:
             self.indent += 1
             self.emit(f"raise RuntimeFault('ǩaπa (must) was not satisfied'{msg}, {stmt.line})")
             self.indent -= 1
+            # The tree-walker evaluates the message only when the assertion
+            # fails, so a message establishes no fact. The compiled engine
+            # still evaluates the message eagerly; that gap is separate.
+            self._learn([stmt.cond], scope)
             return
         if isinstance(stmt, ast.Try):
+            # Facts from before the try hold in the body and the handler.
+            # Facts learned in either block do not hold outside it.
             self.emit("try:")
             self.indent += 1
             self.emit("try:")
             self.indent += 1
-            self.emit_block(stmt.body, scope, False, in_ability, loop_depth)
+            self._dominated_block(stmt.body, scope, in_ability, loop_depth, set())
             self.indent -= 1
             self.emit("except MemoryError:")
             self.indent += 1
@@ -1287,7 +1556,7 @@ class Emitter:
             else:
                 blame = "(_err.value if isinstance(_err, UserMistake) else _err.message)"
                 self.store_name(BLAME_WORD, blame, scope, False, stmt.line)
-                self.emit_block(stmt.handler, scope, False, in_ability, loop_depth)
+                self._dominated_block(stmt.handler, scope, in_ability, loop_depth, set())
             self.indent -= 1
             return
         raise RuntimeFault(f"unknown sentence {type(stmt).__name__}", stmt.line)  # pragma: no cover
@@ -1466,7 +1735,8 @@ class Emitter:
 
         Division, remainder and power keep the zero and range checks even
         then. An integer literal or a number-only local needs no kind test.
-        Any other operand keeps its test.
+        Any other operand keeps its test. A parameter a dominating check has
+        accepted is treated as a number here.
         """
         both_int = _provably_int(a_expr, numbers) and _provably_int(b_expr, numbers)
         helper = _BIN[word]
