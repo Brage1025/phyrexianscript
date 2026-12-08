@@ -868,6 +868,11 @@ def _assert() -> str:
     return '^ǩaπa-1-1-ǆ\'ynpp,"yes".\n' + _caught('ǩaπa-bytp,"no"')
 
 
+def _assert_lazy_message() -> str:
+    # A passing assert does not run a side effect, or a message that would fault.
+    return "^xe-0-z-ţə''.\n^ǩaπa-1-1-ǆ'ynpp,z-1-babg-z-ţə''.\n!z.\n^ǩaπa-əxbytp,\"ab\"-1-mɒɣg.\n!\"after\".\n"
+
+
 def _else_if() -> str:
     return "^ba-bytp:\n    !1.\n^qit-ba-əxbytp:\n    !2.\n^qit:\n    !3.\n"
 
@@ -1121,6 +1126,7 @@ def _scenarios(first_span_seed: int):
         lambda rng, seed, folder: _span(seed, first_span_seed),
         bind(_ask),
         bind(_assert),
+        bind(_assert_lazy_message),
         bind(_else_if),
         bind(_unless),
         lambda rng, seed, folder: _break_source() + _continue_source(),
@@ -1166,8 +1172,8 @@ def generate(seed: int, folder: Path) -> Case:
         joined = "\n".join(part.rstrip("\n") for part in parts) + "\n"
         return Case(seed, joined, chunks=tuple(parts))
     made = _with_pool(seed, made)
-    # _small_recursion is index 35. A depth-2 ability under a small ceiling.
-    if (seed - len(_VERB_WORDS)) % len(scenarios) == 35:
+    # _small_recursion is index 36. A depth-2 ability under a small ceiling.
+    if (seed - len(_VERB_WORDS)) % len(scenarios) == 36:
         return Case(seed, made, recursion=_SMALL_RECURSION)
     return Case(seed, made)
 
@@ -1179,7 +1185,7 @@ def _check_index_of_span() -> None:
     scenarios = _scenario_table()
     if _FIRST_SPAN != len(_VERB_WORDS) + 27:
         raise RuntimeError("span seed drifted")
-    if len(scenarios) < 35:
+    if len(scenarios) < 36:
         raise RuntimeError("scenario table shrank")
 
 
