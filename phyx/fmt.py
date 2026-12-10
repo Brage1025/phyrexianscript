@@ -73,7 +73,10 @@ def format_source(source: str) -> str:
 
 
 def _format_source(source: str) -> str:
-    lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # The lexer splits on ``\n`` only. A bare ``\r`` has to become one first,
+    # or every sentence lands on line 1 and the later lines are copied raw.
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    lines = source.split("\n")
     toks = tokenize(source)
     by_line: dict[int, list] = {}
     for tok in toks:

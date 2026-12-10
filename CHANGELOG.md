@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Fixed
+
+- `phyx fmt` treats a bare carriage return as a line break, so each sentence is formatted. Previously those sentences were joined onto the first line and the last line was copied again.
+
 ## 1.7.7 - 2026-12-10
 
 ### Fixed

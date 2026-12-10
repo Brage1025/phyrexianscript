@@ -10,7 +10,7 @@ to ``\\n``).
 from __future__ import annotations
 
 import io
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -116,7 +116,3 @@ def run_suite(
     total = len(files)
     print(f"{total - failed} passed, {failed} failed, {total} tests", file=out)
     return 0 if failed == 0 else 1
-
-
-def format_roots(roots: Iterable[Path]) -> str:
-    return ", ".join(str(r) for r in roots)
