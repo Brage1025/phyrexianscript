@@ -25,7 +25,7 @@ from . import ast
 from .builtins import IMPLS, _hashable, _kinds, put_into
 from .errors import RuntimeFault, UserMistake, nesting_fault
 from .hints import hint_for_unknown
-from .limits import memory_fault, repeat_sequence, take_turns
+from .limits import memory_fault, repeat_sequence, take_turns, too_deep_fault
 from .values import Ability, bare_key, to_text, truthy, values_equal
 from .vocabulary import BLAME_WORD, GET_WORD
 
@@ -496,6 +496,7 @@ _NS_NAMES = {
     "_range": _range,
     "_walk": _walk,
     "_memory_fault": memory_fault,
+    "_too_deep_fault": too_deep_fault,
     "_put_at": _put_at,
     "_mkbook": _mkbook,
     "_verb": _verb,
@@ -1548,6 +1549,10 @@ class Emitter:
             self.indent += 1
             self.emit(f"raise _memory_fault({stmt.line})")
             self.indent -= 1
+            self.emit("except RecursionError:")
+            self.indent += 1
+            self.emit("raise _too_deep_fault()")
+            self.indent -= 1
             self.indent -= 1
             self.emit("except RuntimeFault as _err:")
             self.indent += 1
@@ -2147,7 +2152,7 @@ def run_compiled(interp, program: list[ast.Stmt], persist: bool = False) -> None
     except MemoryError:
         raise memory_fault() from None
     except RecursionError as err:
-        fault = RuntimeFault("the abilities called each other too deeply")
+        fault = too_deep_fault()
         _attach_python_frames(fault, ns, err.__traceback__)
         raise fault from None
     except RuntimeFault as err:

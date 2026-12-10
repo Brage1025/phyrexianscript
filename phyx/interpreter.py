@@ -11,7 +11,7 @@ from typing import IO
 from . import ast
 from .builtins import IMPLS, put_into
 from .errors import PhyrexianError, RuntimeFault, UserMistake
-from .limits import call_on_stack, memory_fault
+from .limits import call_on_stack, memory_fault, too_deep_fault
 from .parser import parse
 from .paths import cast_hint, resolve_cast
 from .values import Ability, Env, bare_key, to_text, truthy
@@ -30,6 +30,9 @@ class _Break(Exception):
 
 class _Continue(Exception):
     pass
+
+
+_TOO_DEEP = too_deep_fault().message
 
 
 class Interpreter:
@@ -120,7 +123,7 @@ class Interpreter:
         except RuntimeFault as err:
             # The overflow is raised on whichever call happened to be deepest.
             # A line would name that call and the compiled engine has none.
-            if err.message == "the abilities called each other too deeply":
+            if err.message == _TOO_DEEP:
                 err.line = None
             raise
 
@@ -172,7 +175,11 @@ class Interpreter:
         try:
             return self.call(ability, args)
         except RuntimeFault as err:
-            if err.line is None:
+            # The ceiling fault has no line. A call site would name one frame
+            # of the recursion, and the compiled engine has none.
+            if err.message == _TOO_DEEP:
+                err.line = None
+            elif err.line is None:
                 err.line = line
             raise
 
@@ -278,7 +285,7 @@ class Interpreter:
                 err.line = expr.line
             raise
         except RecursionError:
-            raise RuntimeFault("the abilities called each other too deeply", expr.line) from None
+            raise too_deep_fault() from None
 
     def _eval(self, expr: ast.Expr, env: Env) -> object:
         if isinstance(expr, ast.Literal):
@@ -325,8 +332,6 @@ class Interpreter:
             if ability.impl is not None:
                 try:
                     return ability.impl(self, *args)
-                except RecursionError:
-                    raise RuntimeFault("the abilities called each other too deeply") from None
                 except _Break:
                     raise RuntimeFault(f"lups (stop) used outside of a loop in '{ability.name}'") from None
                 except _Continue:
