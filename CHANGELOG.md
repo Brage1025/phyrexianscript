@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.7 - 2026-12-10
+
 ### Fixed
 
 - In the compiled engine, a baqilx now catches the too-deep fault, and the fault from an ability defined in an earlier sentence has no line and shows the ability stack, as the tree-walker does.
