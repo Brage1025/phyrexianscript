@@ -941,6 +941,11 @@ def _small_recursion() -> str:
     return "^ťe-n-down:\n    ^ba-n-1-grmɒɣg:\n        ^lo-n-'iţpənn.\n    ^lo-n-1-mɒɣg-down-'iţpənn.\n!2-down.\n!1.\n"
 
 
+def _caught_recursion() -> str:
+    """Infinite recursion inside baqilx. The handler speaks a fixed word."""
+    return '^ťe-cnt:\n    ^lo-cnt-\'iţpənn.\n^baqilx:\n    ^lo-cnt.\n^qit:\n    !"kept".\n!"after".\n'
+
+
 def _mix(rng: random.Random) -> str:
     used: set[str] = set()
     name = _aname(rng, used)
@@ -1140,6 +1145,7 @@ def _scenarios(first_span_seed: int):
         lambda rng, seed, folder: _notes_source(seed),
         lambda rng, seed, folder: _mixed_local(rng),
         lambda rng, seed, folder: _mixed_param(rng),
+        lambda rng, seed, folder: _caught_recursion(),
     )
 
 
@@ -1173,20 +1179,33 @@ def generate(seed: int, folder: Path) -> Case:
         return Case(seed, joined, chunks=tuple(parts))
     made = _with_pool(seed, made)
     # _small_recursion is index 36. A depth-2 ability under a small ceiling.
-    if (seed - len(_VERB_WORDS)) % len(scenarios) == 36:
+    # _caught_recursion is index 44. Infinite recursion inside baqilx.
+    if (seed - len(_VERB_WORDS)) % len(scenarios) in (_SMALL_RECURSION_INDEX, _CAUGHT_RECURSION_INDEX):
         return Case(seed, made, recursion=_SMALL_RECURSION)
     return Case(seed, made)
+
+
+# _small_recursion is index 36. _caught_recursion is index 44.
+_SMALL_RECURSION_INDEX = 36
+_CAUGHT_RECURSION_INDEX = 44
 
 
 def _check_index_of_span() -> None:
     """The span scenario is the one allowed to build a full-size list."""
     # Pinned by counting the table. A drift here would either skip the
-    # limit or build a million-item list on every cycle.
+    # limit or build a million-item list on every cycle. The floor is the
+    # table length, so dropping the caught-recursion scenario is noticed.
     scenarios = _scenario_table()
     if _FIRST_SPAN != len(_VERB_WORDS) + 27:
         raise RuntimeError("span seed drifted")
-    if len(scenarios) < 36:
+    if len(scenarios) < _CAUGHT_RECURSION_INDEX + 1:
         raise RuntimeError("scenario table shrank")
+    small = scenarios[_SMALL_RECURSION_INDEX](None, 0, None)
+    caught = scenarios[_CAUGHT_RECURSION_INDEX](None, 0, None)
+    if not isinstance(small, str) or "down" not in small:
+        raise RuntimeError("small recursion index drifted")
+    if not isinstance(caught, str) or "baqilx" not in caught or "kept" not in caught:
+        raise RuntimeError("caught recursion index drifted")
 
 
 _check_index_of_span()

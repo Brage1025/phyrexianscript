@@ -239,7 +239,7 @@ Cast with `bukð` before calling. Files live in `phyx/lib/` and are found by the
 
 A program is compiled to Python and run by CPython. `ťe` becomes a nested `def`; `baxuφ` / `aχəw'` become `while` / `for`; `ţə''` is assignment. Verbs keep Phyrexian faults (`cannot add`, division by zero) instead of raw `TypeError`.
 
-Set `PHYX_TREEWALK=1` to walk the AST instead (slower; same results). `python -m phyx bench` times compiled φyrx against the same code in Python, and it measures that compiled engine even when `PHYX_TREEWALK=1`. `PHYX_RECURSION` (decimal, default `16384`) is the host recursion ceiling for a program thread with a 64 MiB stack. Passing it is `the abilities called each other too deeply`, with no line, and the ability stack is still reported. See [toolchain.md](toolchain.md).
+Set `PHYX_TREEWALK=1` to walk the AST instead (slower; same results). `python -m phyx bench` times compiled φyrx against the same code in Python, and it measures that compiled engine even when `PHYX_TREEWALK=1`. `PHYX_RECURSION` (decimal, default `16384`) is the host recursion ceiling for a program thread with a 64 MiB stack. Passing it is `the abilities called each other too deeply`, with no line, and the ability stack is still reported. A `baqilx` can catch it. How many calls fit under the ceiling depends on the engine. See [toolchain.md](toolchain.md).
 
 A host `MemoryError` is `the program ran out of memory` and can be caught with `baqilx`. A value nested too deeply to show or compare is `this value is nested too deeply`. Source nested too deeply to parse, compile, format, or lint is a grammar fault, `this program is nested too deeply`, on the line where the nesting starts. Ctrl-C exits `130`.
 

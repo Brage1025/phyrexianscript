@@ -74,6 +74,11 @@ def memory_fault(line: int | None = None) -> RuntimeFault:
     return RuntimeFault("the program ran out of memory", line, hint=_MEMORY_HINT)
 
 
+def too_deep_fault() -> RuntimeFault:
+    """Abilities recursed past the host ceiling. The fault has no line."""
+    return RuntimeFault("the abilities called each other too deeply")
+
+
 def _interrupt_thread(thread: threading.Thread) -> None:
     """Ask ``thread`` to raise ``KeyboardInterrupt`` at the next bytecode.
 

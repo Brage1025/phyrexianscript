@@ -232,7 +232,7 @@ A conforming toolchain may compile a program to CPython. Observable behaviour mu
 
 Integer overflow does not occur: host integers are unbounded.
 
-Calling abilities deeper than the host recursion ceiling is a runtime fault (`the abilities called each other too deeply`). It has no line: the fault is raised inside the recursion, and a line would not say which call failed. The ability stack is still reported. The ceiling is `PHYX_RECURSION`; see [toolchain.md](toolchain.md).
+Calling abilities deeper than the host recursion ceiling is a runtime fault (`the abilities called each other too deeply`). It has no line: the fault is raised inside the recursion, and a line would not say which call failed. The ability stack is still reported. The ceiling is `PHYX_RECURSION`; see [toolchain.md](toolchain.md). A baqilx can catch it. How many calls fit under the ceiling depends on the engine (see toolchain.md).
 
 ## 9. Versioning
 
