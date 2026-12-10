@@ -31,6 +31,12 @@ class Ability:
     body: list[ast.Stmt] = field(default_factory=list)
     closure: Env | None = None
     impl: Callable[..., object] | None = None  # compiled Python callable (interp, *args)
+    # Defining text, copied from the ``ťe`` when the ability is built.
+    # Read only while a fault is being reported. ``origin_token`` marks which
+    # run defined it, so a later run does not borrow that run's line numbers.
+    origin_source: str | None = None
+    origin_filename: str | None = None
+    origin_token: object | None = None
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<ability {self.name}/{len(self.params)}>"

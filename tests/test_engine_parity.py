@@ -1045,5 +1045,141 @@ class PersistentFaultChainTests(unittest.TestCase):
         self._same_fault(chunks, "g → h", ("g", "h"))
 
 
+_DIV = (
+    "ɬšeɴazv [runtime] (line 3): nothing can be distributed into zero parts\n"
+    "     3 |     !1-0-χɬkevk.\n"
+    "  in abilities: {chain}\n"
+    "  hint: χɬkevk is floor division; the second object is the number of parts and cannot be 0"
+)
+
+
+def _format_program(source, *, treewalk, base_dir=None, record=False):
+    """Formatted fault from one program. ``record`` keeps the defining text on abilities."""
+    out = io.StringIO()
+    program = parse(source, base_dir=base_dir)
+    interp = Interpreter(stdout=out, base_dir=base_dir, treewalk=treewalk)
+    try:
+        if record:
+            interp.run(program, source=source)
+        else:
+            interp.run(program)
+    except PhyrexianError as err:
+        return format_error(err, source)
+    raise AssertionError(f"expected a fault, got {out.getvalue()!r}")
+
+
+def _format_session(chunks, *, treewalk):
+    """Formatted fault from a persistent session that records each chunk's text."""
+    out = io.StringIO()
+    interp = Interpreter(stdout=out, persistent=True, treewalk=treewalk)
+    for source in chunks:
+        program = parse(source, known_functions=interp.known_functions())
+        try:
+            interp.run(program, source=source)
+        except PhyrexianError as err:
+            return format_error(err, source)
+    raise AssertionError(f"expected a fault, got {out.getvalue()!r}")
+
+
+class DefiningSourceTests(unittest.TestCase):
+    def _both_program(self, source, *, base_dir=None, record=False):
+        compiled = _format_program(source, treewalk=False, base_dir=base_dir, record=record)
+        walked = _format_program(source, treewalk=True, base_dir=base_dir, record=record)
+        self.assertEqual(compiled, walked)
+        return compiled
+
+    def _both_session(self, chunks):
+        compiled = _format_session(chunks, treewalk=False)
+        walked = _format_session(chunks, treewalk=True)
+        self.assertEqual(compiled, walked)
+        return compiled
+
+    def test_included_ability_shows_the_library_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "lib.phyx").write_text(
+                '^ťe-f:\n    !"a".\n    !1-0-χɬkevk.\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            main = '!"lib.phyx"-bukð.\n!"x".\n!"main line three".\n!f.\n'
+            shown = self._both_program(main, base_dir=folder)
+        self.assertEqual(shown, "lib.phyx: " + _DIV.format(chain="f"))
+        self.assertNotIn("main line three", shown)
+
+    def test_repl_chunk_shows_the_defining_line_when_the_caller_is_shorter(self):
+        chunks = ('^ťe-f:\n    !"a".\n    !1-0-χɬkevk.\n', "!f.\n")
+        shown = self._both_session(chunks)
+        self.assertEqual(shown, _DIV.format(chain="f"))
+        self.assertIn("    !1-0-χɬkevk.", shown)
+
+    def test_repl_chunk_does_not_show_the_calling_line(self):
+        chunks = (
+            '^ťe-f:\n    !"a".\n    !1-0-χɬkevk.\n',
+            '!"x".\n!"calling line two".\n!"x".\n!f.\n',
+        )
+        shown = self._both_session(chunks)
+        self.assertEqual(shown, _DIV.format(chain="f"))
+        self.assertNotIn("calling line two", shown)
+        self.assertNotIn('!"x".', shown)
+
+    def test_fault_in_main_after_an_include_shows_main(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "lib.phyx").write_text("^ťe-f:\n    !1.\n", encoding="utf-8", newline="\n")
+            main = '!"lib.phyx"-bukð.\n!1-0-χɬkevk.\n'
+            shown = self._both_program(main, base_dir=folder)
+        self.assertEqual(
+            shown,
+            "ɬšeɴazv [runtime] (line 2): nothing can be distributed into zero parts\n"
+            "     2 | !1-0-χɬkevk.\n"
+            "  hint: χɬkevk is floor division; the second object is the number of parts and cannot be 0",
+        )
+        self.assertNotIn("lib.phyx:", shown)
+
+    def test_same_text_is_unchanged(self):
+        source = '^ťe-f:\n    !"a".\n    !1-0-χɬkevk.\n!f.\n'
+        shown = self._both_program(source)
+        self.assertEqual(shown, _DIV.format(chain="f"))
+        recorded = self._both_program(source, record=True)
+        self.assertEqual(recorded, shown)
+
+    def test_include_toplevel_fault_names_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "lib.phyx").write_text("!1-0-χɬkevk.\n", encoding="utf-8", newline="\n")
+            shown = self._both_program('!"lib.phyx"-bukð.\n', base_dir=folder)
+        self.assertEqual(
+            shown,
+            "lib.phyx: ɬšeɴazv [runtime] (line 1): nothing can be distributed into zero parts\n"
+            "     1 | !1-0-χɬkevk.\n"
+            "  hint: χɬkevk is floor division; the second object is the number of parts and cannot be 0",
+        )
+
+    def test_nested_abilities_from_three_chunks_show_the_inner_line(self):
+        # g does not exist when f is parsed, so f activates it at run time.
+        chunks = (
+            "^ťe-f:\n    ^lo-0-ťewn-g-čtəčpliɣn.\n",
+            '^ťe-g:\n    !"from-g".\n    !1-0-χɬkevk.\n',
+            '!"caller-one".\n!"caller-two".\n!"caller-three".\n!f.\n',
+        )
+        shown = self._both_session(chunks)
+        self.assertEqual(shown, _DIV.format(chain="f → g"))
+        self.assertNotIn("caller-three", shown)
+        self.assertNotIn("from-g", shown)
+
+    def test_caught_fault_does_not_stick_to_the_next_one(self):
+        chunks = (
+            '^ťe-f:\n    !"inside-f".\n    !1-0-χɬkevk.\n',
+            '^baqilx:\n    ^xe-f.\n!"after-catch"-1-babg.\n',
+        )
+        shown = self._both_session(chunks)
+        self.assertIn('!"after-catch"-1-babg.', shown)
+        self.assertIn("cannot add", shown)
+        self.assertNotIn("inside-f", shown)
+        self.assertNotIn("distributed into zero", shown)
+        self.assertNotIn("lib.phyx", shown)
+
+
 if __name__ == "__main__":
     unittest.main()

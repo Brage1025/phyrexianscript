@@ -222,7 +222,7 @@ class Repl:
                 known_functions=self.interp.known_functions(),
                 base_dir=self.interp.base_dir,
             )
-            self.interp.run(program)
+            self.interp.run(program, source=text)
         except KeyboardInterrupt:
             self.write("\n")
         except PhyrexianError as err:

@@ -216,7 +216,7 @@ Each other fault cell quotes the message text and states when it is raised. The 
 
 ## 7. Faults
 
-Every fault is a `ɬšeɴazv` with a kind (`[symbols]`, `[grammar]`, `[runtime]`, `[program]`), a location, the source line and a caret when known, a **hint** (what to do next), and an **ability stack** when the fault arose inside `ťe`.
+Every fault is a `ɬšeɴazv` with a kind (`[symbols]`, `[grammar]`, `[runtime]`, `[program]`), a location, the source line and a caret when known, a **hint** (what to do next), and an **ability stack** when the fault arose inside `ťe`. The source line is taken from the text that defined the ability when that text is not the one being run: a file cast with `bukð` is named, and an earlier REPL sentence is shown without a file name. When that text is not known, no source line is printed. The ability stack is unchanged.
 
 A run of the same ability on that stack is written once, with a count (`cnt x1000`). The first and last abilities stay visible, so `go` then a thousand `cnt` then `boom` is `go → cnt x1000 → boom`.
 

@@ -527,16 +527,42 @@ def _has_assign(expr: ast.Expr) -> bool:
 def _attach_python_frames(err: RuntimeFault, ns: dict, tb=None) -> None:
     # An ability defined in an earlier sentence was exec'd in that sentence's
     # namespace, so its Phyrexian name is on the frame, not in this sentence.
+    # The same namespace holds the text that defined it. Only the innermost
+    # ability decides which text a fault shows, and only while the fault is
+    # being built: this walks the traceback, it does not run on a call.
     fallback = ns.get("__phyx_names") or {}
     frames: list[str] = []
+    origin_source: str | None = None
+    origin_filename: str | None = None
+    have_source = False
+    other_compilation = False
     trace = tb if tb is not None else err.__traceback__
     for frame, _lineno in traceback.walk_tb(trace):
-        names = frame.f_globals.get("__phyx_names") or fallback
+        globals_ = frame.f_globals
+        names = globals_.get("__phyx_names") or fallback
         phyx = names.get(frame.f_code.co_name)
-        if phyx:
-            frames.append(phyx)
+        if not phyx:
+            continue
+        frames.append(phyx)
+        if "__phyx_source" in globals_ and globals_["__phyx_source"] is not None:
+            origin_source = globals_["__phyx_source"]
+            origin_filename = globals_.get("__phyx_filename")
+            have_source = True
+            other_compilation = False
+        else:
+            origin_source = None
+            origin_filename = None
+            have_source = False
+            other_compilation = globals_ is not ns
     if frames and not err.frames:
         err.frames = frames
+    if err.source is not None:
+        return
+    if have_source:
+        err.source = origin_source
+        err.filename = origin_filename
+    elif other_compilation:
+        err.source = ""
 
 
 def py_id(name: str) -> str:
@@ -2146,6 +2172,10 @@ def run_compiled(interp, program: list[ast.Stmt], persist: bool = False) -> None
     except SyntaxError as err:  # pragma: no cover - compiler bug
         raise RuntimeFault(f"internal compiler error: {err}") from err
     ns = dict(_NS_NAMES)
+    # The defining text lives on this compilation's globals. Ability frames
+    # keep those globals, so a later sentence can still find the line.
+    ns["__phyx_source"] = getattr(interp, "_origin_source", None)
+    ns["__phyx_filename"] = getattr(interp, "_origin_filename", None)
     exec(code, ns)
     try:
         ns["__phyx_run"](interp)  # type: ignore[operator]  # exec defines __phyx_run
