@@ -12,6 +12,7 @@ from phyx.lsp import (
     _lint_code_span,
     _lookup_column,
     _lsp_range,
+    _name_range,
     _read_message,
     _write_message,
     abilities_in,
@@ -40,9 +41,8 @@ class LspHelperTests(unittest.TestCase):
         src = "^ťe-n-fib:\n    ^lo-n-'iţpənn.\n!5-fib.\n"
         # Cursor on the call ``fib`` in ``!5-fib.``
         loc = definition_at(src, 2, 3)
-        self.assertIsNotNone(loc)
-        _path, line = loc
-        self.assertEqual(line, 1)
+        # ``fib`` is the name token on ``^ťe-n-fib:``, code points 6 through 9.
+        self.assertEqual(loc, (None, 1, 6))
 
     def test_hover_verb(self):
         src = "!1-2-babg.\n"
@@ -62,9 +62,11 @@ class LspHelperTests(unittest.TestCase):
         test = (folder / "test_greet.phyx").read_text(encoding="utf-8")
         abilities = abilities_in(test, base_dir=folder, origin=folder / "test_greet.phyx")
         self.assertIn("greet", abilities)
-        path, line = abilities["greet"]
+        path, line, column = abilities["greet"]
         self.assertEqual(path, (folder / "greet.phyx").resolve())
         self.assertGreaterEqual(line, 1)
+        # ``^ťe-n-greet:`` — the name starts at code point 6.
+        self.assertEqual(column, 6)
 
 
 class LspProtocolTests(unittest.TestCase):
@@ -415,9 +417,9 @@ class LspColumnTests(unittest.TestCase):
         self.assertIn("exclamation", before)
 
     def test_definition_after_an_emoji_and_its_range(self):
-        # fib is used after four emoji. The ťe line has an astral letter before the
-        # name. The location range is the first code point of that line (^), so its
-        # UTF-16 columns stay 0 and 1. A line that starts with an emoji is below.
+        # fib is used after four emoji. The ťe line has an astral letter (U+1D400,
+        # two UTF-16 units) before the name, so the name's UTF-16 columns are 7 and 10,
+        # not the code-point columns 6 and 9.
         src = "^ťe-\U0001d400-fib:\n    ^lo-\U0001d400-'iţpənn.\n" + FIB_AFTER_EMOJI + "\n"
         column = _utf16(FIB_AFTER_EMOJI, FIB_AFTER_EMOJI.index("f"))
         self.assertEqual(column, 12)
@@ -435,11 +437,10 @@ class LspColumnTests(unittest.TestCase):
         loc = reply["result"]
         self.assertIsNotNone(loc)
         self.assertEqual(loc["range"]["start"]["line"], 0)
-        self.assertEqual(loc["range"]["start"]["character"], 0)
-        self.assertEqual(loc["range"]["end"]["character"], 1)
+        self.assertEqual(loc["range"]["start"]["character"], 7)
+        self.assertEqual(loc["range"]["end"]["character"], 10)
         direct = definition_at(src, 2, column)
-        self.assertIsNotNone(direct)
-        self.assertEqual(direct[1], 1)
+        self.assertEqual(direct, (None, 1, 6))
 
     def test_definition_range_converts_a_leading_emoji(self):
         # 😀^ťe-n-fib: does not parse, so definition cannot return it. The range the
@@ -525,3 +526,86 @@ class LspColumnTests(unittest.TestCase):
         moved = hover_at(many + "\n", 0, many.index("b"))
         self.assertIsNotNone(moved)
         self.assertIn("babg", moved)
+
+
+def _definition(uri: str, text: str, line: int, character: int) -> dict:
+    server = Server()
+    server.handle(_did_open(uri, text))
+    reply = server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "textDocument/definition",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}},
+        }
+    )
+    return reply["result"]
+
+
+class DefinitionRangeTests(unittest.TestCase):
+    def test_same_buffer_covers_the_name(self):
+        # ^ťe-f-g:  — g is code points 6 through 7, and every letter is one UTF-16 unit.
+        src = "^ťe-f-g:\n    ^lo-f-'iţpənn.\n!1-g.\n"
+        loc = _definition("file:///tmp/same.phyx", src, 2, 3)
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 6})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 7})
+        self.assertEqual(definition_at(src, 2, 3), (None, 1, 6))
+
+    def test_bukð_file_covers_the_name(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "lib.phyx").write_text("^ťe-f-g:\n    ^lo-f-'iţpənn.\n", encoding="utf-8", newline="\n")
+        src = '!"lib.phyx"-bukð.\n!1-g.\n'
+        uri = (folder / "main.phyx").as_uri()
+        loc = _definition(uri, src, 1, 3)
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 6})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 7})
+        found = definition_at(src, 1, 3, base_dir=folder, origin=folder / "main.phyx")
+        self.assertEqual(found[0], (folder / "lib.phyx").resolve())
+        self.assertEqual(found[1:], (1, 6))
+
+    def test_indented_te_covers_the_name(self):
+        # Four spaces, then ^ťe-f-g: — g is code point 10.
+        src = "^ba-əxbytp:\n    ^ťe-f-g:\n        ^lo-f-'iţpənn.\n!1-g.\n"
+        loc = _definition("file:///tmp/nested.phyx", src, 3, 3)
+        self.assertEqual(loc["range"]["start"], {"line": 1, "character": 10})
+        self.assertEqual(loc["range"]["end"], {"line": 1, "character": 11})
+        self.assertEqual(definition_at(src, 3, 3), (None, 2, 10))
+
+    def test_ascii_mode_column_is_on_the_transliterated_line(self):
+        # TH is two source characters and one letter (θ) after transliteration,
+        # so the name starts at code point 8 of the transliterated line, not 9.
+        src = "^Te-TH-n-name:\n    ^lo-n-'iTTpEnn.\n!5-name.\n"
+        found = definition_at(src, 2, 3, ascii_mode=True)
+        self.assertEqual(found, (None, 1, 8))
+        span = _lsp_range(src, 0, 8, 12, ascii_mode=True)
+        self.assertEqual(span["start"]["character"], 8)
+        self.assertEqual(span["end"]["character"], 12)
+
+    def test_nfd_before_the_name_uses_the_nfc_column(self):
+        # e + U+0301 becomes é on the line the lexer indexes. fib is code points
+        # 6 through 9 there, and é is one UTF-16 unit, so the columns stay 6 and 9.
+        src = "^ťe-e\u0301-fib:\n    ^lo-e\u0301-'iţpənn.\n!fib.\n"
+        loc = _definition("file:///tmp/nfd.phyx", src, 2, 1)
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 6})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 9})
+        self.assertEqual(definition_at(src, 2, 1), (None, 1, 6))
+
+    def test_astral_name_is_two_utf16_units(self):
+        # U+1D400 is one code point and two UTF-16 units. The name starts at
+        # code point 4 of ^ťe-𝐀: and the range ends two units later.
+        name = "\U0001d400"
+        src = f"^ťe-{name}:\n    !1.\n!{name}.\n"
+        loc = _definition("file:///tmp/astral.phyx", src, 2, 1)
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 4})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 6})
+        self.assertEqual(definition_at(src, 2, 1), (None, 1, 4))
+
+    def test_missing_name_token_is_the_first_code_point(self):
+        src = "^ťe-f-g:\n"
+        missing = _name_range(src, 0, None, ascii_mode=False)
+        self.assertEqual(missing["start"]["character"], 0)
+        self.assertEqual(missing["end"]["character"], 1)
+        astral = "\U0001f600^ťe-f-g:\n"
+        off = _name_range(astral, 0, 99, ascii_mode=False)
+        self.assertEqual(off["start"]["character"], 0)
+        self.assertEqual(off["end"]["character"], 2)

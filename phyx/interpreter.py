@@ -58,6 +58,11 @@ class Interpreter:
         self._include_stack: list[Path] = []
         self._stack: list[str] = []
         self._treewalk = bool(os.environ.get("PHYX_TREEWALK")) if treewalk is None else treewalk
+        # Text of the program currently being run, when the caller recorded it.
+        # Abilities defined during the run keep a copy. A fault reads it; calls do not.
+        self._origin_source: str | None = None
+        self._origin_filename: str | None = None
+        self._origin_token: object | None = None
 
     # ------------------------------------------------------------- I/O
     def write(self, text: str) -> None:
@@ -95,8 +100,28 @@ class Interpreter:
             env = env.parent
         return out
 
-    def run(self, program: list[ast.Stmt]) -> None:
-        call_on_stack(lambda: self._run_here(program))
+    def run(
+        self,
+        program: list[ast.Stmt],
+        *,
+        source: str | None = None,
+        filename: str | None = None,
+    ) -> None:
+        """Run ``program``. ``source`` is the text it was parsed from, when known.
+
+        ``filename`` is set for a file cast with ``bukð``. Abilities defined by
+        this run remember that text, so a later fault can show their line.
+        """
+        previous = (self._origin_source, self._origin_filename, self._origin_token)
+        token = object()
+        self._origin_token = token
+        self._origin_source = source
+        self._origin_filename = filename if source is not None else None
+        _stamp_origins(program, self._origin_source, self._origin_filename, token)
+        try:
+            call_on_stack(lambda: self._run_here(program))
+        finally:
+            self._origin_source, self._origin_filename, self._origin_token = previous
 
     def _run_here(self, program: list[ast.Stmt]) -> None:
         if not self._treewalk:
@@ -111,7 +136,7 @@ class Interpreter:
         # abilities defined at the top level are known from the first sentence
         for stmt in program:
             if isinstance(stmt, ast.FuncDef):
-                self.globals.vars[stmt.name] = Ability(stmt.name, stmt.params, stmt.body, self.globals)
+                self.globals.vars[stmt.name] = _make_ability(stmt, self.globals)
         try:
             self.exec_block(program, self.globals)
         except _Return:
@@ -248,7 +273,7 @@ class Interpreter:
                     continue
 
         elif isinstance(stmt, ast.FuncDef):
-            env.vars[stmt.name] = Ability(stmt.name, stmt.params, stmt.body, env)
+            env.vars[stmt.name] = _make_ability(stmt, env)
 
         elif isinstance(stmt, ast.Assert):
             if not truthy(self.eval(stmt.cond, env)):
@@ -351,9 +376,26 @@ class Interpreter:
         except RuntimeFault as err:
             if ability.impl is None and not err.frames:
                 err.frames = list(self._stack)
+                self._note_defining_source(err, ability)
             raise
         finally:
             self._stack.pop()
+
+    def _note_defining_source(self, err: RuntimeFault, ability: Ability) -> None:
+        """Attach the innermost ability's text. A later frame does not replace it.
+
+        Called only from the fault path. When this ability was defined in another
+        run and that text was not kept, leave an empty source so the caller's
+        text is not printed in its place.
+        """
+        if err.source is not None:
+            return
+        if ability.origin_source is not None:
+            err.source = ability.origin_source
+            err.filename = ability.origin_filename
+            return
+        if ability.origin_token is not None and ability.origin_token is not self._origin_token:
+            err.source = ""
 
     def store(self, target: ast.Expr, value: object, env: Env, const: bool = False) -> None:
         if isinstance(target, ast.Name):
@@ -392,7 +434,7 @@ class Interpreter:
                 base_dir=path.parent,
                 ascii_mode=self.ascii_mode,
             )
-            self.run(program)
+            self.run(program, source=text, filename=path.name)
         except PhyrexianError as err:
             if err.source is None:
                 err.source = text
@@ -401,6 +443,39 @@ class Interpreter:
         finally:
             self.base_dir = previous
             self._include_stack.pop()
+
+
+def _make_ability(stmt: ast.FuncDef, env: Env) -> Ability:
+    return Ability(
+        stmt.name,
+        stmt.params,
+        stmt.body,
+        env,
+        origin_source=stmt.origin_source,
+        origin_filename=stmt.origin_filename,
+        origin_token=stmt.origin_token,
+    )
+
+
+def _stamp_origins(
+    stmts: list[ast.Stmt],
+    source: str | None,
+    filename: str | None,
+    token: object,
+) -> None:
+    """Remember which text defined each ``ťe``, including ones nested in a body."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.FuncDef):
+            if stmt.origin_token is None:
+                stmt.origin_source = source
+                stmt.origin_filename = filename
+                stmt.origin_token = token
+            _stamp_origins(stmt.body, source, filename, token)
+            continue
+        for attr in ("body", "orelse", "handler"):
+            inner = getattr(stmt, attr, None)
+            if inner:
+                _stamp_origins(inner, source, filename, token)
 
 
 def run_source(source: str, ascii_mode: bool = False, **kwargs) -> Interpreter:

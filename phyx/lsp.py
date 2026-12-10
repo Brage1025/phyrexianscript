@@ -16,7 +16,7 @@ from urllib.request import url2pathname
 from . import __version__, ast
 from .errors import PhyrexianError
 from .hints import explain_word
-from .lexer import Token, tokenize, transliterate
+from .lexer import Token, is_letter, tokenize, transliterate
 from .lint import lint_program
 from .parser import parse
 from .paths import resolve_cast
@@ -94,6 +94,36 @@ def _include_paths(source: str, base_dir: Path | None, *, ascii_mode: bool) -> l
     return found
 
 
+def _name_columns(source: str, *, ascii_mode: bool) -> dict[str, tuple[int, int]]:
+    """Ability name → (1-based line, 0-based code-point column) of its name token.
+
+    The column is on the line the lexer indexed. A name that is not a word on
+    that ``ťe`` header is absent, and the caller keeps the old one-character span.
+    """
+    try:
+        toks = tokenize(source, ascii_mode=ascii_mode)
+    except PhyrexianError:
+        return {}
+    found: dict[str, tuple[int, int]] = {}
+    for i, tok in enumerate(toks):
+        if tok.kind != "START" or tok.value != "^":
+            continue
+        nxt = toks[i + 1] if i + 1 < len(toks) else None
+        if nxt is None or nxt.kind != "WORD" or nxt.value != "ťe":
+            continue
+        words: list[Token] = []
+        j = i + 2
+        while j < len(toks) and toks[j].kind in ("WORD", "SEP"):
+            if toks[j].kind == "WORD":
+                words.append(toks[j])
+            j += 1
+        if not words:
+            continue
+        name = words[-1]
+        found[str(name.value)] = (name.line, name.col - 1)
+    return found
+
+
 def abilities_in(
     source: str,
     *,
@@ -101,17 +131,24 @@ def abilities_in(
     ascii_mode: bool = False,
     origin: Path | None = None,
     seen: set[Path] | None = None,
-) -> dict[str, tuple[Path | None, int]]:
-    """``ťe`` names → (file or None for the buffer, 1-based line)."""
+) -> dict[str, tuple[Path | None, int, int | None]]:
+    """``ťe`` names → (file or None for the buffer, 1-based line, name column).
+
+    The column is a 0-based code-point index of the name token on that line,
+    or ``None`` when the token cannot be found.
+    """
     folder = Path(base_dir) if base_dir is not None else (origin.parent if origin else None)
-    out: dict[str, tuple[Path | None, int]] = {}
+    out: dict[str, tuple[Path | None, int, int | None]] = {}
+    columns = _name_columns(source, ascii_mode=ascii_mode)
     try:
         program = parse(source, ascii_mode=ascii_mode, base_dir=folder)
     except PhyrexianError:
         program = []
     for stmt in _walk_stmts(program):
         if isinstance(stmt, ast.FuncDef):
-            out[stmt.name] = (origin, stmt.line)
+            located = columns.get(stmt.name)
+            column = located[1] if located is not None and located[0] == stmt.line else None
+            out[stmt.name] = (origin, stmt.line, column)
     visited = seen if seen is not None else set()
     for path in _include_paths(source, folder, ascii_mode=ascii_mode):
         key = path.resolve()
@@ -159,7 +196,7 @@ def completions_for(
         add(v.word, 3, v.gloss, v.doc)
     for w, val in CONSTANTS.items():
         add(w, 21, "constant", to_source(val))
-    for name, (_path, _line) in abilities_in(source, base_dir=base_dir, ascii_mode=ascii_mode, origin=origin).items():
+    for name, (_path, _line, _column) in abilities_in(source, base_dir=base_dir, ascii_mode=ascii_mode, origin=origin).items():
         add(name, 3, "ťe", "user ability")
     return items
 
@@ -172,10 +209,13 @@ def definition_at(
     base_dir: Path | str | None = None,
     ascii_mode: bool = False,
     origin: Path | None = None,
-) -> tuple[Path | None, int] | None:
+) -> tuple[Path | None, int, int | None] | None:
     """Location of the ``ťe`` the cursor is on, or ``None``.
 
-    ``character`` is a UTF-16 code unit offset, clamped to the line.
+    The tuple is the file (``None`` for this buffer), the 1-based line, and the
+    0-based code-point column of the name token. The column is ``None`` when
+    that token cannot be found. ``character`` is a UTF-16 code unit offset,
+    clamped to the line.
     """
     character = _lookup_column(source, line, character, ascii_mode=ascii_mode)
     tok = token_at(source, line, character, ascii_mode=ascii_mode)
@@ -300,6 +340,19 @@ def _utf16_column(line_text: str, index: int) -> int:
         return 0
     head = line_text[:index]
     return len(head.encode("utf-16-le")) // 2 + (index - len(head))
+
+
+def _name_range(source: str, line0: int, column: int | None, *, ascii_mode: bool) -> dict:
+    """UTF-16 span of the name token. A missing token is the first code point."""
+    if column is None:
+        return _lsp_range(source, line0, 0, 1, ascii_mode=ascii_mode)
+    line_text = _lexer_line(source, line0, ascii_mode=ascii_mode)
+    if column < 0 or column >= len(line_text) or not is_letter(line_text[column]):
+        return _lsp_range(source, line0, 0, 1, ascii_mode=ascii_mode)
+    end = column + 1
+    while end < len(line_text) and is_letter(line_text[end]):
+        end += 1
+    return _lsp_range(source, line0, column, end, ascii_mode=ascii_mode)
 
 
 def _source_for_definition(buffer: str, dest: Path | None, here: Path | None) -> str:
@@ -501,21 +554,23 @@ class Server:
             )
             if loc is None:
                 return {"jsonrpc": "2.0", "id": req_id, "result": None}
-            dest, line = loc
+            dest, line, column = loc
             target = dest if dest is not None else path
             if target is None:
                 target_uri = uri
             else:
                 target_uri = _path_to_uri(target)
             line0 = max(line - 1, 0)
-            # The location is the first code point of the ťe line, in UTF-16.
+            # The span is the name token on the ťe line, in UTF-16. The text is
+            # the file that holds the definition, and a missing token stays the
+            # first code point of that line.
             def_source = _source_for_definition(text, dest, path)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "uri": target_uri,
-                    "range": _lsp_range(def_source, line0, 0, 1, ascii_mode=False),
+                    "range": _name_range(def_source, line0, column, ascii_mode=False),
                 },
             }
         if method == "textDocument/hover":

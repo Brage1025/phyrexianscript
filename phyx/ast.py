@@ -116,6 +116,11 @@ class FuncDef(Stmt):
     name: str
     params: list[str]
     body: list[Stmt]
+    # Text that contained this definition, when the run recorded one.
+    # ``origin_token`` identifies that run even when the text was not kept.
+    origin_source: str | None = None
+    origin_filename: str | None = None
+    origin_token: object | None = None
 
 
 @dataclass

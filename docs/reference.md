@@ -210,7 +210,7 @@ A `word` that is a known verb is a call. A scanned `ťe` name followed by `naķm
 
 ## Errors
 
-Faults are `ɬšeɴazv`. They name a stage (`symbols`, `grammar`, `runtime`, `program`), a line, the offending source, a **hint** (what to write instead), and the **ability stack** when the fault sat inside `ťe`. A run of the same ability is one entry with a count (`cnt x1000`); the first and last abilities stay visible.
+Faults are `ɬšeɴazv`. They name a stage (`symbols`, `grammar`, `runtime`, `program`), a line, the offending source, a **hint** (what to write instead), and the **ability stack** when the fault sat inside `ťe`. A run of the same ability is one entry with a count (`cnt x1000`); the first and last abilities stay visible. A fault inside an ability defined in another text shows that text's line. A file cast with `bukð` is named; an earlier REPL sentence is not. If the defining text is not known, no source line is printed.
 
 ```
 ɬšeɴazv [grammar] (line 1, col 2): 'if' is English, not Phyrexian. The mood marker you want is 'ba'.

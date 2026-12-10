@@ -9,6 +9,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 ### Fixed
 
 - In the compiled engine, a baqilx now catches the too-deep fault, and the fault from an ability defined in an earlier sentence has no line and shows the ability stack, as the tree-walker does.
+- Go to definition highlights the ability's name on the `ťe` line, including a name in a file cast with `bukð` and a name on an indented line.
+- A fault inside an ability defined in another file or an earlier REPL sentence shows that text's line. A cast file is named. The calling text is not printed in its place.
 
 ## 1.7.6 - 2026-12-08
 
