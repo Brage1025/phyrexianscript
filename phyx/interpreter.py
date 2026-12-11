@@ -13,7 +13,7 @@ from .builtins import IMPLS, put_into
 from .errors import PhyrexianError, RuntimeFault, UserMistake
 from .limits import call_on_stack, memory_fault, too_deep_fault
 from .parser import parse
-from .paths import cast_hint, resolve_cast
+from .paths import SAFE_CAST, SAFE_HINT, cast_hint, classify_cast, resolve_cast, safe_cast_hint
 from .values import Ability, Env, bare_key, to_text, truthy
 from .vertical import from_vertical
 from .vocabulary import BLAME_WORD
@@ -45,6 +45,7 @@ class Interpreter:
         ascii_mode: bool = False,
         argv: list[str] | None = None,
         persistent: bool = False,
+        safe: bool = False,
         treewalk: bool | None = None,
     ):
         self.out = stdout if stdout is not None else sys.stdout
@@ -55,6 +56,15 @@ class Interpreter:
         self.ascii_mode = ascii_mode
         self.argv = list(argv or [])
         self.persistent = persistent
+        self.safe = bool(safe)
+        # Fixed at construction. A program cannot clear it: file verbs and
+        # include read this attribute, and nothing in the language assigns it.
+        self.safe_root: Path | None = None
+        if self.safe:
+            try:
+                self.safe_root = self.base_dir.resolve()
+            except OSError:
+                self.safe_root = self.base_dir
         self._include_stack: list[Path] = []
         self._stack: list[str] = []
         self._treewalk = bool(os.environ.get("PHYX_TREEWALK")) if treewalk is None else treewalk
@@ -410,12 +420,23 @@ class Interpreter:
 
     def include(self, path_str: str) -> None:
         """``bukð`` — play/cast another φyrx text into this session."""
-        path = resolve_cast(path_str, self.base_dir)
-        if path is None:
-            raise RuntimeFault(
-                f"bukð (play/cast): no such text '{path_str}'",
-                hint=cast_hint(path_str, self.base_dir),
-            )
+        root = self.safe_root
+        if self.safe and root is not None:
+            kind, path = classify_cast(path_str, self.base_dir, root)
+            if kind == "refused":
+                raise RuntimeFault(SAFE_CAST, hint=SAFE_HINT)
+            if path is None:
+                raise RuntimeFault(
+                    f"bukð (play/cast): no such text '{path_str}'",
+                    hint=safe_cast_hint(path_str, self.base_dir, root),
+                )
+        else:
+            path = resolve_cast(path_str, self.base_dir)
+            if path is None:
+                raise RuntimeFault(
+                    f"bukð (play/cast): no such text '{path_str}'",
+                    hint=cast_hint(path_str, self.base_dir),
+                )
         if path in self._include_stack:
             raise RuntimeFault(f"bukð (play/cast): '{path_str}' is already being cast (cycle)")
         try:
@@ -433,6 +454,7 @@ class Interpreter:
                 known_functions=self.known_functions(),
                 base_dir=path.parent,
                 ascii_mode=self.ascii_mode,
+                safe_root=self.safe_root,
             )
             self.run(program, source=text, filename=path.name)
         except PhyrexianError as err:
@@ -480,10 +502,19 @@ def _stamp_origins(
 
 def run_source(source: str, ascii_mode: bool = False, **kwargs) -> Interpreter:
     """Parse and run ``source``; returns the interpreter (useful for tests)."""
+    base_dir = kwargs.get("base_dir")
+    safe_root = None
+    if kwargs.get("safe"):
+        root = Path(base_dir) if base_dir is not None else Path.cwd()
+        try:
+            safe_root = root.resolve()
+        except OSError:
+            safe_root = root
     program = parse(
         source,
         ascii_mode=ascii_mode,
-        base_dir=kwargs.get("base_dir"),
+        base_dir=base_dir,
+        safe_root=safe_root,
     )
     interp = Interpreter(ascii_mode=ascii_mode, **kwargs)
     interp.run(program)

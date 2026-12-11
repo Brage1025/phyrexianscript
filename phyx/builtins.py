@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from .errors import RuntimeFault, UserMistake
 from .limits import memory_fault, repeat_sequence, take_turns
-from .paths import note_hint, resolve_note, resolve_spread
+from .paths import SAFE_HINT, note_hint, resolve_note, resolve_spread
 from .values import (
     Ability,
     BookKey,
@@ -458,6 +458,8 @@ def _activate(interp, args):
 @verb("brøtjt")
 def _research(interp, args):
     """Read a UTF-8 note from a path (dictionary: research)."""
+    if interp.safe:
+        raise RuntimeFault("brøtjt is not allowed in safe mode", hint=SAFE_HINT)
     path = args[0]
     if not isinstance(path, str):
         raise RuntimeFault(f"'brøtjt' (research) wants a path as text, got {_kinds(path)}")
@@ -479,6 +481,8 @@ def _research(interp, args):
 @verb("mɴyrx")
 def _spread(interp, args):
     """Write text onto a path (dictionary: fire/spread). Yields the text."""
+    if interp.safe:
+        raise RuntimeFault("mɴyrx is not allowed in safe mode", hint=SAFE_HINT)
     text, path = args
     if not isinstance(text, str) or not isinstance(path, str):
         raise RuntimeFault(f"'mɴyrx' (spread) writes text onto a path, got {_kinds(text, path)}")

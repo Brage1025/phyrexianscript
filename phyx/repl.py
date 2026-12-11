@@ -107,13 +107,22 @@ class Repl:
         stdout: IO[str] | None = None,
         ascii_mode: bool = False,
         intro: bool = True,
+        safe: bool = False,
+        treewalk: bool | None = None,
     ):
         self.inp = stdin if stdin is not None else sys.stdin
         self.out = stdout if stdout is not None else sys.stdout
         self.ascii_mode = ascii_mode
         self.intro = intro
         self.done = False
-        self.interp = Interpreter(stdout=self.out, stdin=self.inp, ascii_mode=ascii_mode, persistent=True)
+        self.interp = Interpreter(
+            stdout=self.out,
+            stdin=self.inp,
+            ascii_mode=ascii_mode,
+            persistent=True,
+            safe=safe,
+            treewalk=treewalk,
+        )
 
     def write(self, text: str) -> None:
         self.out.write(text)
@@ -221,6 +230,7 @@ class Repl:
                 ascii_mode=self.ascii_mode,
                 known_functions=self.interp.known_functions(),
                 base_dir=self.interp.base_dir,
+                safe_root=self.interp.safe_root,
             )
             self.interp.run(program, source=text)
         except KeyboardInterrupt:

@@ -15,6 +15,7 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 - `phyx new` and `phyx lsp`
 - Docs: [tour](tour.md), [index](index.md), [stdlib](stdlib.md), [spec](spec.md), [guide](guide.md), [reference](reference.md)
 - `fmt`, `lint`, `explain`, `dis`, `bench`, REPL, render, fetch
+- Optional `--safe` for running other people's programs ([SECURITY.md](../SECURITY.md))
 - TextMate and Vim grammars generated from the lexicon
 - Git history on the public repository, CI, `pip install phyx`, the Visual Studio Marketplace listing, and Open VSX (`brage1025.phyx`)
 
@@ -27,7 +28,6 @@ Nothing below is a promise, and nothing below adds a word or a form the Phyrexia
 
 Unscheduled. Taking an item up is a later decision.
 
-- An optional `--safe` flag for running other people's programs. Today a program can read and write files, cast other files, and exit the process ([SECURITY.md](../SECURITY.md)).
 - Fixes for the known issues above, if one of them is taken up. What remains of guarded arithmetic still has to keep Phyrexian kinds.
 
 ## Will not be added

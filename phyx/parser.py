@@ -24,7 +24,7 @@ from .conjugation import lemma_of
 from .errors import ParseError, nesting_fault
 from .hints import ENGLISH_MARKERS
 from .lexer import Token, tokenize, transliterate
-from .paths import resolve_cast
+from .paths import classify_cast, resolve_cast
 from .values import format_number
 from .vertical import from_vertical
 from .vocabulary import (
@@ -52,6 +52,7 @@ class Parser:
         ascii_mode: bool = False,
         _ingesting: set[Path] | None = None,
         follow_casts: bool = True,
+        safe_root: Path | None = None,
     ):
         self.toks = tokens
         self.pos = 0
@@ -63,6 +64,7 @@ class Parser:
         self._defined_here: set[str] = set()
         self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
         self.ascii_mode = ascii_mode
+        self.safe_root = safe_root
         self._ingesting: set[Path] = _ingesting if _ingesting is not None else set()
 
     # ------------------------------------------------------------ helpers
@@ -129,9 +131,14 @@ class Parser:
             self._ingest_module(cast(str, self.toks[j].value), tok)
 
     def _ingest_module(self, path_str: str, at: Token) -> None:
-        path = resolve_cast(path_str, self.base_dir)
-        if path is None:
-            return
+        if self.safe_root is not None:
+            kind, path = classify_cast(path_str, self.base_dir, self.safe_root)
+            if kind != "allowed" or path is None:
+                return
+        else:
+            path = resolve_cast(path_str, self.base_dir)
+            if path is None:
+                return
         if path in self._ingesting:
             raise ParseError(
                 f"bukð (play/cast): '{path_str}' is already being cast (cycle)",
@@ -153,6 +160,7 @@ class Parser:
             base_dir=path.parent,
             ascii_mode=self.ascii_mode,
             _ingesting=self._ingesting,
+            safe_root=self.safe_root,
         )
         try:
             inner.prescan_includes()
@@ -686,6 +694,7 @@ def parse(
     *,
     imported: dict[str, int] | None = None,
     follow_casts: bool = True,
+    safe_root: Path | None = None,
 ) -> list[ast.Stmt]:
     """Parse ``source`` into sentences.
 
@@ -704,6 +713,7 @@ def parse(
         base_dir=base_dir,
         ascii_mode=ascii_mode,
         follow_casts=follow_casts,
+        safe_root=safe_root,
     )
     try:
         program = parser.parse_program()

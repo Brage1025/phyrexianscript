@@ -213,6 +213,7 @@ Each other fault cell quotes the message text and states when it is raised. The 
 - `'uxq` — list of program arguments (text). Empty in the REPL.
 - `brøtjt` path — read UTF-8 text. Relative names search: directory of the file that contains the verb, working directory, each entry of `PHYX_PATH`. The path is used as written (no suffix guessing). The shipped library is not searched. Absolute paths are used as written.
 - `mɴyrx` text path — write UTF-8 text, yield the text. Missing parent directories are created. Relative names are resolved against the directory of the file that contains the verb (working directory in the REPL). This verb does not search. Absolute paths are used as written.
+- Safe mode (`python -m phyx --safe`) does not use this search. See [section 8](#8-host).
 
 ## 7. Faults
 
@@ -233,6 +234,8 @@ A conforming toolchain may compile a program to CPython. Observable behaviour mu
 Integer overflow does not occur: host integers are unbounded.
 
 Calling abilities deeper than the host recursion ceiling is a runtime fault (`the abilities called each other too deeply`). It has no line: the fault is raised inside the recursion, and a line would not say which call failed. The ability stack is still reported. The ceiling is `PHYX_RECURSION`; see [toolchain.md](toolchain.md). A baqilx can catch it. How many calls fit under the ceiling depends on the engine (see toolchain.md).
+
+Safe mode is optional (`python -m phyx --safe`, including `-c`, the REPL, and `test`). `brøtjt` is the runtime fault `brøtjt is not allowed in safe mode`. `mɴyrx` is the runtime fault `mɴyrx is not allowed in safe mode`. `bukð` may run a file in the shipped library, or a `.phyx` / `.vphyx` file whose path, with symlinks resolved, lies inside the directory of the program being run (for `-c` and the REPL, the working directory at the start). `PHYX_PATH` is not searched. An absolute path outside those two places, a `../` path that leaves the directory, and a symlink that points out are the runtime fault `bukð may only cast the shipped library or files inside the program's folder in safe mode`. Each of these faults has the hint `run without --safe if you trust this program`. A `baqilx` can catch them. An included file stays in safe mode and keeps that directory. The mode cannot be turned off from inside the program. `qab'`, `'uxq`, `pihš`, `krepg`, and `'ətsxn` are unchanged. Safe mode removes that file and include access. It does not limit CPU time or memory beyond the limits in this section, and it is not a sandbox against a hostile program.
 
 ## 9. Versioning
 
