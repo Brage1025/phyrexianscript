@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.8 - 2026-12-11
+
 ### Added
 
 - `python -m phyx --safe` refuses `brøtjt` and `mɴyrx`, and limits `bukð` to the shipped library and files inside the program's folder. It applies to a file, `-c`, the REPL, and `test`.
