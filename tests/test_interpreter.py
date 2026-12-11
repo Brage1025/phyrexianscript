@@ -1,5 +1,6 @@
 import io
 import os
+import sys
 import unittest
 
 from phyx.errors import ParseError, RuntimeFault, UserMistake
@@ -170,6 +171,35 @@ class AbilityTests(unittest.TestCase):
             os.environ["PHYX_RECURSION"] = "1000000"
             with self.assertRaisesRegex(RuntimeFault, "does not fit"):
                 run("!1.", treewalk=False)
+            os.environ["PHYX_RECURSION"] = "32"
+            with self.assertRaises(RuntimeFault) as too_small:
+                run("!1.", treewalk=False)
+            self.assertIn("too small", str(too_small.exception))
+            self.assertIn("at least 64", too_small.exception.hint)
+        finally:
+            if previous is None:
+                os.environ.pop("PHYX_RECURSION", None)
+            else:
+                os.environ["PHYX_RECURSION"] = previous
+
+    def test_phyx_recursion_below_the_host_stack(self):
+        previous = os.environ.get("PHYX_RECURSION")
+        os.environ["PHYX_RECURSION"] = "64"
+        limit = sys.getrecursionlimit()
+
+        def dive(left: int) -> None:
+            if left == 0:
+                run("!1.", treewalk=False)
+                return
+            dive(left - 1)
+
+        try:
+            with self.assertRaises(RuntimeFault) as ctx:
+                dive(80)
+            self.assertIn("too small", str(ctx.exception))
+            self.assertIn("unset it", ctx.exception.hint)
+            self.assertNotIn("at least 64", ctx.exception.hint)
+            self.assertEqual(sys.getrecursionlimit(), limit)
         finally:
             if previous is None:
                 os.environ.pop("PHYX_RECURSION", None)

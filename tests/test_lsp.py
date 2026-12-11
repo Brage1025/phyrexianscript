@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import time
@@ -7,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import phyx.lsp as lsp
 from phyx.lsp import (
     Server,
     _lint_code_span,
@@ -14,12 +16,14 @@ from phyx.lsp import (
     _lsp_range,
     _name_range,
     _read_message,
+    _uri_to_path,
     _write_message,
     abilities_in,
     completions_for,
     definition_at,
     diagnostics_for,
     hover_at,
+    serve,
     token_at,
 )
 from phyx.scaffold import create
@@ -609,3 +613,271 @@ class DefinitionRangeTests(unittest.TestCase):
         off = _name_range(astral, 0, 99, ascii_mode=False)
         self.assertEqual(off["start"]["character"], 0)
         self.assertEqual(off["end"]["character"], 2)
+
+
+class LspGapTests(unittest.TestCase):
+    def test_empty_uri_and_unc_path(self):
+        from urllib.parse import unquote, urlparse
+        from urllib.request import url2pathname
+
+        self.assertIsNone(_uri_to_path(""))
+        uri = "file://server/share/a.phyx"
+        with patch.object(lsp.sys, "platform", "win32"):
+            self.assertEqual(_uri_to_path(uri), Path("//server/share/a.phyx"))
+        with patch.object(lsp.sys, "platform", "linux"):
+            parsed = urlparse(uri)
+            dropped = Path(url2pathname(unquote(parsed.path)))
+            self.assertEqual(_uri_to_path(uri), dropped)
+            self.assertNotIn("server", dropped.parts)
+
+    def test_lex_error_and_a_nameless_ability_yield_nothing(self):
+        self.assertIsNone(token_at("@\n", 0, 0))
+        self.assertEqual(abilities_in("@\n"), {})
+        self.assertEqual(abilities_in("^ťe:\n"), {})
+
+    def test_bukð_without_a_string_or_a_missing_file(self):
+        folder = Path(tempfile.mkdtemp())
+        self.assertEqual(abilities_in("^name-bukð.\n", base_dir=folder), {})
+        self.assertEqual(abilities_in('^"no-such-herd-xyz.phyx"-bukð.\n', base_dir=folder), {})
+
+    def test_casting_the_same_file_twice_keeps_one_copy(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "b.phyx").write_text("^ťe-fromb:\n    !1.\n", encoding="utf-8", newline="\n")
+        text = '^"b.phyx"-bukð.\n^"b.phyx"-bukð.\n^ťe-froma:\n    !1.\n'
+        found = abilities_in(text, base_dir=folder, origin=folder / "a.phyx")
+        self.assertEqual(set(found), {"froma", "fromb"})
+        self.assertEqual(found["froma"][0], folder / "a.phyx")
+        self.assertEqual(found["fromb"][0], (folder / "b.phyx").resolve())
+
+    def test_unreadable_cast_is_skipped(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "bad.phyx").write_bytes(b"\xff\xfe")
+        src = '^"bad.phyx"-bukð.\n^ťe-n-local:\n    ^lo-n-\'iţpənn.\n'
+        found = abilities_in(src, base_dir=folder, origin=folder / "main.phyx")
+        self.assertEqual(set(found), {"local"})
+
+    def test_hover_ignores_numbers_shebangs_and_lines_past_the_end(self):
+        self.assertIsNone(hover_at("!1.\n", 0, 1))
+        script = "#!/usr/bin/env phyx\n!babg.\n"
+        self.assertIsNone(hover_at(script, 0, 0))
+        text = hover_at(script, 1, 1)
+        self.assertIn("babg", text)
+        self.assertIsNone(hover_at("#!/usr/bin/env phyx", 0, 0))
+        self.assertIsNone(hover_at("#!/usr/bin/env phyx", 0, 0, ascii_mode=True))
+        ascii = hover_at(script, 1, 1, ascii_mode=True)
+        self.assertIn("babg", ascii)
+        self.assertIsNone(hover_at("!babg.\n", 3, 0))
+        self.assertIsNone(definition_at("^ťe-n-f:\n    ^lo-n-'iţpənn.\n!f.\n", 9, 0))
+
+    def test_column_inside_an_astral_character(self):
+        line = "!\U0001f600x.\n"
+        index = _lookup_column(line, 0, 2, ascii_mode=False)
+        self.assertEqual(line[index], "\U0001f600")
+
+    def test_parse_error_hint_is_part_of_the_diagnostic(self):
+        diagnostics = diagnostics_for("^xe-1:")
+        self.assertEqual(len(diagnostics), 1)
+        self.assertIn("does not take a body", diagnostics[0]["message"])
+        self.assertIn(" — ", diagnostics[0]["message"])
+        self.assertIn("explain ťe", diagnostics[0]["message"])
+        self.assertNotIn("code", diagnostics[0])
+
+    def test_untitled_definition_uses_the_buffer_uri(self):
+        src = "^ťe-f-g:\n    ^lo-f-'iţpənn.\n!1-g.\n"
+        loc = _definition("untitled:Untitled-1", src, 2, 3)
+        self.assertEqual(loc["uri"], "untitled:Untitled-1")
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 6})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 7})
+
+    def test_untitled_definition_of_a_cast_file(self):
+        folder = Path(tempfile.mkdtemp())
+        lib = folder / "lib.phyx"
+        lib.write_text("^ťe-f-g:\n    ^lo-f-'iţpənn.\n", encoding="utf-8", newline="\n")
+        src = '!"lib.phyx"-bukð.\n!1-g.\n'
+        previous = os.environ.get("PHYX_PATH")
+        os.environ["PHYX_PATH"] = str(folder)
+        try:
+            loc = _definition("untitled:Untitled-1", src, 1, 3)
+        finally:
+            if previous is None:
+                os.environ.pop("PHYX_PATH", None)
+            else:
+                os.environ["PHYX_PATH"] = previous
+        self.assertEqual(loc["uri"], lib.resolve().as_uri())
+        self.assertEqual(loc["range"]["start"], {"line": 0, "character": 6})
+        self.assertEqual(loc["range"]["end"], {"line": 0, "character": 7})
+
+    def test_unreadable_definition_text_is_the_first_code_point(self):
+        folder = Path(tempfile.mkdtemp())
+        lib = folder / "lib.phyx"
+        lib.write_text("^ťe-f-g:\n    ^lo-f-'iţpənn.\n", encoding="utf-8", newline="\n")
+        src = '!"lib.phyx"-bukð.\n!1-g.\n'
+        real = Path.read_text
+        reads = {"n": 0}
+
+        def flaky(self, *args, **kwargs):
+            if self.name == "lib.phyx":
+                reads["n"] += 1
+                if reads["n"] > 2:
+                    raise UnicodeError("bad")
+            return real(self, *args, **kwargs)
+
+        previous = os.environ.get("PHYX_PATH")
+        os.environ["PHYX_PATH"] = str(folder)
+        try:
+            with patch("pathlib.Path.read_text", flaky):
+                loc = _definition("untitled:Untitled-1", src, 1, 3)
+        finally:
+            if previous is None:
+                os.environ.pop("PHYX_PATH", None)
+            else:
+                os.environ["PHYX_PATH"] = previous
+        self.assertGreater(reads["n"], 1)
+        self.assertEqual(loc["uri"], lib.resolve().as_uri())
+        self.assertEqual(loc["range"]["start"]["character"], 0)
+        self.assertEqual(loc["range"]["end"]["character"], 1)
+
+    def test_definition_of_a_non_name_is_null(self):
+        uri = "file:///tmp/n.phyx"
+        server = Server()
+        server.handle(_did_open(uri, "!1.\n"))
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "textDocument/definition",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 1}},
+            }
+        )
+        self.assertIsNone(reply["result"])
+
+    def test_shutdown_keeps_serving_until_exit(self):
+        code, replies, err, _out = _run_server(
+            [
+                {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+                _initialize(4),
+                {"jsonrpc": "2.0", "method": "exit"},
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(replies[0]["result"])
+        self.assertEqual(replies[0]["id"], 3)
+        self.assertIn("completionProvider", replies[1]["result"]["capabilities"])
+        self.assertEqual(replies[1]["id"], 4)
+
+    def test_unknown_method(self):
+        code, replies, err, _out = _run_server(
+            [
+                {"jsonrpc": "2.0", "id": 9, "method": "textDocument/formatting"},
+                {"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration"},
+                {"jsonrpc": "2.0", "method": "exit"},
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(replies[0]["error"]["code"], -32601)
+        self.assertIn("textDocument/formatting", replies[0]["error"]["message"])
+
+    def test_broken_framing_ends_the_session(self):
+        server = Server()
+        out = io.BytesIO()
+        code = server.serve(io.BytesIO(b"Content-Length: 4\r\n\r\n{{{{"), out)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), b"")
+        inp = io.BytesIO()
+        _write_message(inp, _initialize())
+        inp.write(b"Content-Length: 0\r\n\r\n")
+        inp.seek(0)
+        out = io.BytesIO()
+        code = server.serve(inp, out)
+        self.assertEqual(code, 0)
+        out.seek(0)
+        reply = _read_message(out)
+        self.assertEqual(reply["id"], 1)
+        self.assertIsNone(_read_message(out))
+        code = server.serve(io.BytesIO(b"Content-Length: 5\r\n\r\n"), io.BytesIO())
+        self.assertEqual(code, 0)
+        code = server.serve(io.BytesIO(b"Content-Length: no\r\n\r\n"), io.BytesIO())
+        self.assertEqual(code, 0)
+
+    def test_odd_headers_are_ignored(self):
+        body_buf = io.BytesIO()
+        _write_message(body_buf, {"jsonrpc": "2.0", "id": 1, "method": "shutdown"})
+        payload = body_buf.getvalue()
+        body = payload.split(b"\r\n\r\n", 1)[1]
+        header = "X-Note: caf\u00e9\r\n".encode() + b"Not-A-Header\r\n"
+        length = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+        raw = header + length + body
+        got = _read_message(io.BytesIO(raw))
+        self.assertEqual(got["method"], "shutdown")
+        self.assertEqual(got["id"], 1)
+
+    def test_open_and_change_without_a_document(self):
+        server = Server()
+        self.assertIsNone(
+            server.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"text": "!1.\n"}},
+                }
+            )
+        )
+        self.assertEqual(server.docs, {})
+        uri = "file:///tmp/x.phyx"
+        server.handle(_did_open(uri, "!1.\n"))
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "contentChanges": [{"range": {}}],
+                },
+            }
+        )
+        self.assertEqual(server.docs[uri], "!1.\n")
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {"textDocument": {}, "contentChanges": [{"text": "!2.\n"}]},
+            }
+        )
+        self.assertEqual(server.docs[uri], "!1.\n")
+
+    def test_diagnostics_need_a_uri(self):
+        code, replies, err, _out = _run_server(
+            [
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": "", "text": "!1.\n"}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {"uri": 1, "text": "!1.\n"}},
+                },
+                {"jsonrpc": "2.0", "method": "exit"},
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(_published(replies), [])
+
+    def test_serve_reads_stdin(self):
+        inp = io.BytesIO()
+        _write_message(inp, {"jsonrpc": "2.0", "method": "exit"})
+        inp.seek(0)
+        out = io.BytesIO()
+
+        class _In:
+            buffer = inp
+
+        class _Out:
+            buffer = out
+
+        with patch("phyx.lsp.sys.stdin", _In()), patch("phyx.lsp.sys.stdout", _Out()):
+            code = serve()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), b"")

@@ -5,7 +5,7 @@ import unittest
 from phyx.compiler import compile_to_python
 from phyx.errors import ParseError, RuntimeFault, format_error
 from phyx.fmt import format_source
-from phyx.hints import did_you_mean, explain_word, hint_for_unknown
+from phyx.hints import did_you_mean, explain_missing, explain_word, hint_for_unknown, search_lexicon
 from phyx.interpreter import run_source
 from phyx.lint import lint_program
 from phyx.parser import parse
@@ -38,6 +38,64 @@ class HintTests(unittest.TestCase):
             self.assertIn("hint:", shown)
         else:
             self.fail("expected RuntimeFault")
+
+    def test_exact_and_empty_words_are_not_suggestions(self):
+        self.assertNotIn("babg", did_you_mean("babg"))
+        self.assertEqual(did_you_mean(""), [])
+
+    def test_constant_and_conjugation_hints(self):
+        constant = hint_for_unknown("true")
+        self.assertIn("Write 'əxbytp'.", constant)
+        self.assertNotIn("(", constant.split("Write ", 1)[1])
+        conjugated = hint_for_unknown("babeg")
+        self.assertIn("conjugation of 'babg'", conjugated)
+        self.assertIn("add", conjugated)
+        else_if = hint_for_unknown("elif")
+        self.assertIn("Write 'qit-ba'.", else_if)
+        self.assertNotIn("(", else_if.split("Write ", 1)[1])
+
+    def test_explain_blank_nearby_and_unknown(self):
+        self.assertIsNone(explain_word(""))
+        self.assertIsNone(explain_word("   "))
+        nearby = explain_word("babb")
+        self.assertIn("babb → babg", nearby)
+        self.assertIn("add", nearby)
+        self.assertIsNone(explain_word("zzzznotawordzzzz"))
+
+    def test_explain_constant_type_word_and_else_if(self):
+        constant = explain_word("bytp")
+        self.assertIn("constant", constant)
+        self.assertIn("bytp", constant)
+        type_word = explain_word("wija'x")
+        self.assertIn("type word for truth", type_word)
+        else_if = explain_word("qit-ba")
+        self.assertIn("else-if", else_if)
+        via_english = explain_word("elif")
+        self.assertIn("qit-ba", via_english)
+        self.assertIn("else-if", via_english)
+
+    def test_explain_without_an_english_alias(self):
+        text = explain_word("xe")
+        self.assertIn("xe", text)
+        self.assertNotIn("English:", text)
+
+    def test_explain_missing_with_and_without_a_guess(self):
+        missing = explain_missing("zzzznotawordzzzz")
+        self.assertIn("nothing named 'zzzznotawordzzzz'", missing)
+        self.assertNotIn("Nearby", missing)
+        nearby = explain_missing("babb")
+        self.assertIn("Nearby", nearby)
+        self.assertIn("babg", nearby)
+        blank = explain_missing("")
+        self.assertIn("nothing named ''", blank)
+        self.assertNotIn("Nearby", blank)
+
+    def test_search_lexicon_marker_constant_and_unmapped_alias(self):
+        markers = search_lexicon("if")
+        self.assertTrue(any(word == "ba" and kind == "marker" for word, _gloss, kind, _extra in markers))
+        constants = search_lexicon("true")
+        self.assertIn(("əxbytp", "əxbytp", "constant", ""), constants)
+        self.assertEqual(search_lexicon("elif"), [])
 
 
 class EnglishMarkerTests(unittest.TestCase):
@@ -218,6 +276,30 @@ class FmtTests(unittest.TestCase):
         run_source(format_source(src), stdout=out)
         self.assertEqual(out.getvalue(), "3\n")
 
+    def test_carriage_return_is_a_line_break(self):
+        self.assertEqual(format_source("! 1.\r! 2.\r"), "!1.\n!2.\n")
+        self.assertEqual(format_source("  ^rukx note\r! 1.\r"), "    ^rukx note\n!1.\n")
+        self.assertEqual(format_source("! 1.\r\n! 2.\r\n"), "!1.\n!2.\n")
+
+    def test_note_indent_rounds_spaces_and_tabs_to_four(self):
+        self.assertEqual(format_source("  ^rukx note\n"), "    ^rukx note\n")
+        self.assertEqual(format_source("\t^rukx note\n"), "    ^rukx note\n")
+        self.assertEqual(format_source(" \t^rukx note\n"), "    ^rukx note\n")
+
+    def test_keeps_a_string_and_a_comma(self):
+        src = "^xe - \"hi\" - x - ţə''.\n!x , 1.\n"
+        self.assertEqual(format_source(src), "^xe-\"hi\"-x-ţə''.\n!x,1.\n")
+        self.assertEqual(format_source('!"a\\nb".\n'), '!"a\\nb".\n')
+
+    def test_leading_bom_on_a_note_is_kept(self):
+        # The reader strips a leading BOM, so the note produces no tokens.
+        # The formatter keeps that line and still formats the sentence after it.
+        self.assertEqual(format_source("\ufeff^rukx note\n! 1.\n"), "\ufeff^rukx note\n!1.\n")
+        self.assertEqual(
+            format_source("\ufeff#!/usr/bin/env phyx\n! 1.\n"),
+            "\ufeff#!/usr/bin/env phyx\n!1.\n",
+        )
+
 
 class LintTests(unittest.TestCase):
     def test_dropped_return(self):
@@ -273,6 +355,44 @@ class LintTests(unittest.TestCase):
     def test_complete_call_is_silent(self):
         program = parse("^ťe-a-b-addtwo:\n    ^lo-a-b-babg-'iţpənn.\n!1-2-addtwo.\n")
         self.assertEqual(lint_program(program), [])
+
+    def test_input_uses_its_names(self):
+        self.assertEqual(lint_program(parse("^ťe-x-ask:\n    ?x.\n")), [])
+        prompted = parse('^ťe-p-ask:\n    ?p-"?"-answer.\n')
+        self.assertEqual(lint_program(prompted), [])
+
+    def test_nested_ability_uses_the_outer_object(self):
+        program = parse("^ťe-n-outer:\n    ^ťe-inner:\n        !n.\n")
+        self.assertEqual(lint_program(program), [])
+
+    def test_assert_uses_its_condition_and_message(self):
+        self.assertEqual(lint_program(parse("^ťe-n-f:\n    ^ǩaπa-n.\n")), [])
+        messaged = parse("^ťe-b-f:\n    ^ǩaπa-əxbytp-b.\n")
+        self.assertEqual(lint_program(messaged), [])
+
+    def test_try_uses_names_and_keeps_an_ability(self):
+        self.assertEqual(lint_program(parse("^ťe-n-f:\n    ^baqilx:\n        !n.\n")), [])
+        caught = parse("^ťe-n-f:\n    ^baqilx:\n        !n.\n    ^qit:\n        !1.\n")
+        self.assertEqual(lint_program(caught), [])
+        defined = parse("^baqilx:\n    ^ťe-n-hidden:\n        ^lo-n-'iţpənn.\n!hidden.\n")
+        notes = lint_program(defined)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("wants 1", notes[0].message)
+        self.assertEqual(notes[0].line, 4)
+
+    def test_assignment_is_not_a_dropped_value(self):
+        program = parse("^ťe-a-b-g:\n    ^xe-1-a-ţə''.\n")
+        notes = lint_program(program)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("never uses object 'b'", notes[0].message)
+        self.assertNotIn("'iţpənn", notes[0].message)
+
+    def test_bare_return_is_not_a_short_call(self):
+        program = parse("^ťe-n-f:\n    ^'iţpənn.\n!f.\n")
+        notes = lint_program(program)
+        self.assertEqual([n.line for n in notes], [1, 3])
+        self.assertIn("never uses object 'n'", notes[0].message)
+        self.assertIn("wants 1", notes[1].message)
 
 
 class CliDxTests(unittest.TestCase):

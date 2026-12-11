@@ -77,6 +77,17 @@ class RenderTests(unittest.TestCase):
         page = render_html('!"<b>".')
         self.assertIn("&lt;b&gt;", page)
 
+    def test_tab_indent_and_shebang(self):
+        tabbed = render_html("\t!x.\n")
+        self.assertIn('class="col" style="--indent:1"', tabbed)
+        self.assertIn(">!x.<", tabbed)
+        page = render_html("#!/usr/bin/env phyx\n!1.\n")
+        self.assertNotIn("usr/bin", page)
+        self.assertIn(">!1.<", page)
+        only = render_html("#!/usr/bin/env phyx")
+        self.assertNotIn("usr/bin", only)
+        self.assertNotIn('class="col"', only)
+
 
 class _Winreg:
     def __init__(self):

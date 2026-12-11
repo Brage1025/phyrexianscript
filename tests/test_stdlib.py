@@ -137,6 +137,27 @@ class StdlibPathTests(unittest.TestCase):
                 else:
                     os.environ["PHYX_PATH"] = previous
 
+    def test_cast_without_a_base_directory(self):
+        found = resolve_cast("asərθ", None)
+        self.assertEqual(found, (stdlib_dir() / "asərθ.phyx").resolve())
+
+    def test_absolute_note_and_spread(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            note = root / "n.rukx"
+            note.write_text("kept", encoding="utf-8", newline="\n")
+            other = root / "elsewhere"
+            other.mkdir()
+            found = resolve_note(str(note), other)
+            self.assertIsNotNone(found)
+            self.assertEqual(found.resolve(), note.resolve())
+            self.assertIsNone(resolve_note(str(root / "missing.rukx"), other))
+            self.assertEqual(resolve_spread(str(note), other).resolve(), note.resolve())
+            self.assertEqual(
+                resolve_spread("n.rukx", None).resolve(),
+                (Path.cwd() / "n.rukx").resolve(),
+            )
+
 
 class CliLibTestTests(unittest.TestCase):
     def test_lib_lists_herds(self):
@@ -207,6 +228,36 @@ class CompleatExampleTests(unittest.TestCase):
         code = run_suite([PHYX_TESTS / "test_asərθ.phyx"], stdout=buf)
         self.assertEqual(code, 0, buf.getvalue())
         self.assertIn("ok", buf.getvalue())
+
+    def test_collect_skips_non_tests_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            test = root / "test_one.phyx"
+            test.write_text("!1.\n", encoding="utf-8", newline="\n")
+            (root / "helper.phyx").write_text("!1.\n", encoding="utf-8", newline="\n")
+            (root / "notes.txt").write_text("no\n", encoding="utf-8", newline="\n")
+            missing = root / "missing.phyx"
+            self.assertEqual(collect_tests([test, test]), [test])
+            self.assertEqual(collect_tests([root / "helper.phyx", missing]), [])
+            found = collect_tests([root, root])
+            self.assertEqual(found, [test])
+
+    def test_suite_reports_none_and_a_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            buf = io.StringIO()
+            code = run_suite([root], stdout=buf)
+            self.assertEqual(code, 1)
+            self.assertIn("no test_*.phyx files found", buf.getvalue())
+            path = root / "test_no.phyx"
+            path.write_text("^ǩaπa-bytp.\n", encoding="utf-8", newline="\n")
+            buf = io.StringIO()
+            code = run_suite([path], stdout=buf)
+            shown = buf.getvalue()
+            self.assertEqual(code, 1, shown)
+            self.assertIn(f"FAIL {path}", shown)
+            self.assertIn("ǩaπa", shown)
+            self.assertIn("\n     ", shown)
 
 
 class GrammarDriftTests(unittest.TestCase):

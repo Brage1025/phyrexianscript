@@ -478,6 +478,21 @@ class MemoryTests(unittest.TestCase):
                 self.assertIn("caught", text)
                 self.assertNotIn("Traceback", text)
 
+    def test_memory_error_on_the_program_thread_is_a_fault(self):
+        from phyx.errors import RuntimeFault
+        from phyx.limits import call_on_stack, memory_fault
+
+        def boom() -> None:
+            raise MemoryError("boom")
+
+        with self.assertRaises(RuntimeFault) as ctx:
+            call_on_stack(boom)
+        self.assertIn("ran out of memory", str(ctx.exception))
+        self.assertIsNone(ctx.exception.line)
+        self.assertIn("text", ctx.exception.hint)
+        self.assertEqual(memory_fault(4).line, 4)
+        self.assertIsNone(memory_fault(0).line)
+
 
 def _raise_interrupt() -> None:
     """Interrupt this process from the timer thread.

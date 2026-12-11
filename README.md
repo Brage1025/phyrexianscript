@@ -98,6 +98,27 @@ Inside a program, `'uxq` (command) is the list of arguments. A first line `#! /u
 
 ---
 
+## When something goes wrong
+
+A fault names its kind, line, the source line, the abilities it passed through, and a hint for the next step.
+
+```
+^ťe-x-y-ɢa:
+    !x-y-χɬkevk.
+!10-0-ɢa.
+```
+
+```
+ɬšeɴazv [runtime] (line 2): nothing can be distributed into zero parts
+     2 |     !x-y-χɬkevk.
+  in abilities: ɢa
+  hint: χɬkevk is floor division; the second object is the number of parts and cannot be 0
+```
+
+The same fault text is printed in the REPL, and a fault can be caught with `baqilx`.
+
+---
+
 ## Documentation
 
 | Document | Contents |
