@@ -1,15 +1,15 @@
 """Host recursion budget and the maximum size of a repeated text, list, or ``ronɣ``.
 
-Programs run on a thread whose stack is 64 MiB. ``PHYX_RECURSION`` is how
-many host frames that thread may use. The default, 16384, is enough for a
-compiled ability about 8000 calls deep. It is also the highest value the
-stack can hold at 4 KiB a frame, so the ceiling is not the largest number
-the machine would accept.
+Programs run on a thread whose stack is 64 MiB where threads exist. Where
+they do not, programs run on the host's own stack and the ceiling is
+lowered to 3000. ``PHYX_RECURSION`` is how many host frames that thread
+may use. The default, 16384, is enough for a compiled ability about 8000
+calls deep. It is also the highest value the stack can hold at 4 KiB a
+frame, so the ceiling is not the largest number the machine would accept.
 """
 
 from __future__ import annotations
 
-import ctypes
 import os
 import sys
 import threading
@@ -21,6 +21,10 @@ from .errors import RuntimeFault
 # several, so the same ceiling is a shallower ability there.
 DEFAULT_RECURSION = 16_384
 MIN_RECURSION = 64
+# On a platform without threads the program runs on the host's own stack, and
+# the ceiling must stay well below the point where the tree-walker overflows
+# the WebAssembly stack (measured: fatal at 10000, fine at 6000).
+NO_THREAD_RECURSION = 3000
 
 # Fixed stack for the program thread. Windows refuses 256 MiB; 64 MiB stays
 # well under that and under a typical "as large as it will go" probe.
@@ -79,6 +83,10 @@ def too_deep_fault() -> RuntimeFault:
     return RuntimeFault("the abilities called each other too deeply")
 
 
+def _can_thread() -> bool:
+    return sys.platform not in ("emscripten", "wasi")
+
+
 def _interrupt_thread(thread: threading.Thread) -> None:
     """Ask ``thread`` to raise ``KeyboardInterrupt`` at the next bytecode.
 
@@ -86,6 +94,8 @@ def _interrupt_thread(thread: threading.Thread) -> None:
     was interrupted, while the thread is still running. An id that has
     already ended makes ``SetAsyncExc`` return 0.
     """
+    import ctypes
+
     ident = thread.ident
     if ident is None:
         return
@@ -105,6 +115,27 @@ def call_on_stack(fn: Callable[[], None]) -> None:
     """
     if getattr(_LOCAL, "on", False):
         fn()
+        return
+    if not _can_thread():
+        limit = min(recursion_limit(), NO_THREAD_RECURSION)
+        previous_limit = sys.getrecursionlimit()
+        previous_on = getattr(_LOCAL, "on", False)
+        try:
+            try:
+                sys.setrecursionlimit(limit)
+            except RecursionError:
+                raise RuntimeFault(
+                    "PHYX_RECURSION is too small to run a program",
+                    hint=f"unset it for the default {DEFAULT_RECURSION}",
+                ) from None
+            _LOCAL.on = True
+            try:
+                fn()
+            except MemoryError:
+                raise memory_fault() from None
+        finally:
+            sys.setrecursionlimit(previous_limit)
+            _LOCAL.on = previous_on
         return
     limit = recursion_limit()
     box: dict[str, BaseException] = {}

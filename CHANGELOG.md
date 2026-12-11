@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Fixed
+
+- φyrx now runs on platforms without threads, such as Pyodide, with the recursion ceiling lowered to 3000 there.
+
 ## 1.7.8 - 2026-12-11
 
 ### Added
