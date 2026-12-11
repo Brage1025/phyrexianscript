@@ -174,15 +174,22 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
 
 def cmd_fmt(args: argparse.Namespace) -> int:
-    source = Path(args.file).read_text(encoding="utf-8")
+    path = Path(args.file)
+    text = path.read_text(encoding="utf-8")
+    vertical = path.suffix == VERTICAL_EXT
+    source = text
     try:
+        if vertical:
+            source = from_vertical(text)
         formatted = format_source(source)
     except PhyrexianError as err:
         print(format_error(err, source), file=sys.stderr)
         return 1
+    if vertical:
+        formatted = to_vertical(formatted)
     if args.in_place:
-        Path(args.file).write_text(formatted, encoding="utf-8")
-        if formatted != source:
+        path.write_text(formatted, encoding="utf-8")
+        if formatted != text:
             print(f"rewrote {args.file}")
         return 0
     if args.output:
@@ -664,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_lib)
 
     p = sub.add_parser("new", parents=[common], help="write NAME.phyx and a sibling test_NAME.phyx")
-    p.add_argument("name", help="ability and file name (letters, digits, underscore)")
+    p.add_argument("name", help="ability and file name (letters only)")
     p.add_argument("-d", "--directory", help="folder to write into (default: current directory)")
     p.add_argument("--ascii", action="store_true", help="write ASCII capitals for special letters")
     p.set_defaults(fn=cmd_new)
