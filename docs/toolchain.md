@@ -49,6 +49,8 @@ python -m phyx -V
 
 A program runs on a thread with a **64 MiB** stack. `PHYX_RECURSION` is the host recursion ceiling, a decimal integer. The default is `16384`, enough for a compiled ability about 8000 calls deep. A value above `16384` is refused: that is how many frames fit in the stack at 4 KiB each, so a deeper call is the fault `the abilities called each other too deeply` rather than a host crash. The tree-walker spends several host frames on each call, so the same ceiling is a shallower ability.
 
+On platforms that cannot start threads, such as Pyodide, programs run on the host's own stack and the ceiling is lowered to 3000.
+
 A runtime fault prints the source line, a caret, a **hint** (the next command or the Phyrexian word you wanted), and the **ability stack** when the fault sat inside `ťe`. The line comes from the text that defined the ability when that text is not the program being run: a file cast with `bukð` is named, and an earlier REPL sentence is shown without a file name. If that text is not known, no source line is printed. A run of the same ability is one entry with a count (`cnt x1000`). The first and last abilities in the stack stay visible.
 
 `run` / implicit run pass `ARG…` to `'uxq`. `qab'` (kill) is the process exit code. A φyrx fault exits `1`. Ctrl-C while a program is running exits `130` and prints `ɬšeɴazv: stopped`. The program runs on a daemon thread, so that interrupt stops the thread and the process leaves. In the REPL the same interrupt ends the running sentence and returns to the prompt.
