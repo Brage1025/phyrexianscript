@@ -189,6 +189,8 @@ Objects are listed in writing order. `N` is a literal count sitting immediately 
 | `brøtjt` | path | research — read UTF-8 text (file dir, cwd, `PHYX_PATH`; not `phyx/lib/`) |
 | `mɴyrx` | text path | spread — write UTF-8 next to the program (never searches); yield the text |
 
+`python -m phyx --safe` refuses `brøtjt` and `mɴyrx`. `bukð` may then cast only the shipped library or a `.phyx` / `.vphyx` file inside the program's folder. The hint is `run without --safe if you trust this program`. See [SECURITY.md](../SECURITY.md).
+
 ---
 
 ## Grammar

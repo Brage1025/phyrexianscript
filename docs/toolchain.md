@@ -14,6 +14,9 @@ A path with no subcommand is a program. Remaining words after the file are bound
 python -m phyx                              REPL
 python -m phyx FILE [ARG…]                  run
 python -m phyx --ascii FILE [ARG…]          run with ASCII spelling
+python -m phyx --safe FILE [ARG…]           run, refusing file reads, writes, and outside includes
+python -m phyx --safe -c CODE [ARG…]        the same, for a string of sentences
+python -m phyx --safe                       REPL in safe mode
 python -m phyx -c CODE [ARG…]               run a string of sentences (subcommand: eval)
 python -m phyx repl [--ascii]
 python -m phyx run FILE [ARG…]              [--ascii] [--vertical | --horizontal]
@@ -29,12 +32,14 @@ python -m phyx explain WORD…              English or Phyrexian
 python -m phyx fmt FILE [-o out | -i]
 python -m phyx bench [--size N] [--loops N]
 python -m phyx dis FILE [--ascii]
-python -m phyx test [PATH…] [--ascii]
+python -m phyx test [PATH…] [--ascii] [--safe]
 python -m phyx lib
 python -m phyx new NAME [-d DIR] [--ascii]
 python -m phyx lsp
 python -m phyx -V
 ```
+
+`python -m phyx --safe` runs a program with file access closed. `brøtjt` and `mɴyrx` raise a runtime fault (`brøtjt is not allowed in safe mode`, and the same shape for `mɴyrx`). `bukð` may cast the shipped library or a `.phyx` / `.vphyx` file whose resolved path stays inside the program's directory — the file's directory, or the working directory at the start of `-c` and the REPL. A path outside that directory, a `../` escape, and a symlink that points out are that fault. `PHYX_PATH` is not searched. The hint is `run without --safe if you trust this program`. An included file stays in safe mode with the same directory. `qab'`, `'uxq`, `pihš`, `krepg`, and `'ətsxn` are unchanged. `test` applies the flag to each program it runs. On `words`, `explain`, `lookup`, `fmt`, `lint`, `lib`, `new`, `lsp`, `bench`, `dis`, `fetch`, and `render` the flag is accepted and ignored. Safe mode does not limit CPU time or memory beyond the limits below, and it is not a sandbox. See [SECURITY.md](../SECURITY.md).
 
 `explain` is the lexicon at the moment you need it: `explain if` names `ba`; `explain babg` is add. `fmt` rewrites `-` separators and 4-space indent; `^rukx` notes stay. `lint` names a dropped `'iţpənn`, an unused object, an English *keyword* used as a name (`if`, `return` — not `fn`, which is a normal binding), or an ability of arity 1 or more written with fewer objects than it wants (`!1-addtwo.` when `addtwo` wants two). That note names the ability, how many objects it wants, how many it got, and suggests `naķm` when the ability itself was the intended value (`addtwo-naķm`). Quoting with `naķm` stays silent, and so does handing the ability to `čtəčpliɣn` as its ability operand. The short form still runs. ASCII-capital files need `--ascii` on `run` / `check` / `lint` / `dis` / `test` (`examples/07_ascii.phyx`).
 

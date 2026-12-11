@@ -118,13 +118,14 @@ def _exit_code(err: SystemExit) -> int:
     return 1
 
 
-def _run_program(source: str, root: Path, ascii_mode: bool, argv: list[str]) -> int:
+def _run_program(source: str, root: Path, ascii_mode: bool, argv: list[str], *, safe: bool = False) -> int:
     try:
-        program = parse(source, base_dir=root)
+        program = parse(source, base_dir=root, safe_root=root if safe else None)
         Interpreter(
             base_dir=root,
             ascii_mode=ascii_mode,
             argv=argv,
+            safe=safe,
         ).run(program)
     except PhyrexianError as err:
         print(format_error(err, source), file=sys.stderr)
@@ -138,14 +139,14 @@ def _run_program(source: str, root: Path, ascii_mode: bool, argv: list[str]) -> 
 def cmd_run(args: argparse.Namespace) -> int:
     source = load_source(args.file, args.ascii, args.vertical)
     root = Path(args.file).resolve().parent
-    return _run_program(source, root, bool(args.ascii), list(args.script_args or []))
+    return _run_program(source, root, bool(args.ascii), list(args.script_args or []), safe=bool(args.safe))
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
     source = args.code
     if args.ascii:
         source = transliterate(source)
-    return _run_program(source, Path.cwd(), bool(args.ascii), list(args.script_args or []))
+    return _run_program(source, Path.cwd(), bool(args.ascii), list(args.script_args or []), safe=bool(args.safe))
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -423,7 +424,7 @@ def cmd_lookup(args: argparse.Namespace) -> int:
 
 def cmd_repl(args: argparse.Namespace) -> int:
     ascii_mode = bool(getattr(args, "ascii", False))
-    return Repl(ascii_mode=ascii_mode).run()
+    return Repl(ascii_mode=ascii_mode, safe=bool(getattr(args, "safe", False))).run()
 
 
 def cmd_words(args: argparse.Namespace) -> int:
@@ -445,7 +446,11 @@ def cmd_test(args: argparse.Namespace) -> int:
     roots = [Path(p) for p in paths]
     if not any(r.exists() for r in roots):
         roots = [Path(".")]
-    return run_suite(roots, ascii_mode=bool(getattr(args, "ascii", False)))
+    return run_suite(
+        roots,
+        ascii_mode=bool(getattr(args, "ascii", False)),
+        safe=bool(getattr(args, "safe", False)),
+    )
 
 
 def _walk_stmts(stmts: list) -> Iterable:
@@ -515,25 +520,29 @@ def cmd_lib(args: argparse.Namespace) -> int:
 
 # ----------------------------------------------------------------- main
 def normalize_argv(argv: list[str]) -> list[str]:
-    """``phyx FILE`` runs a program; ``phyx -c CODE`` evaluates a string."""
+    """``phyx FILE`` runs a program; ``phyx -c CODE`` evaluates a string.
+
+    Leading ``--safe`` and ``--ascii`` apply to whichever command follows.
+    ``--safe`` on its own starts the REPL in safe mode.
+    """
     if not argv:
         return ["repl"]
     if argv[0] in ("-h", "--help", "-V", "--version"):
         return argv
-    if argv[0] == "-c":
-        return ["eval", *argv[1:]]
-    if argv[0] == "--ascii":
-        rest = argv[1:]
-        if not rest:
-            return ["repl", "--ascii"]
-        if rest[0] == "-c":
-            return ["eval", "--ascii", *rest[1:]]
-        if rest[0] in SUBCOMMANDS:
-            return [rest[0], "--ascii", *rest[1:]]
-        return ["run", "--ascii", *rest]
-    if argv[0] not in SUBCOMMANDS and not argv[0].startswith("-"):
-        return ["run", *argv]
-    return argv
+    flags: list[str] = []
+    rest = list(argv)
+    while rest and rest[0] in ("--ascii", "--safe"):
+        flags.append(rest[0])
+        rest = rest[1:]
+    if not rest:
+        return ["repl", *flags]
+    if rest[0] == "-c":
+        return ["eval", *flags, *rest[1:]]
+    if rest[0] in SUBCOMMANDS:
+        return [rest[0], *flags, *rest[1:]]
+    if rest[0].startswith("-"):
+        return [*flags, *rest]
+    return ["run", *flags, *rest]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -550,6 +559,12 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"{LANGUAGE} {__version__} ({also})",
     )
     sub = ap.add_subparsers(dest="command")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--safe",
+        action="store_true",
+        help="refuse file reads, writes, and includes outside the program folder",
+    )
 
     def source_opts(p: argparse.ArgumentParser) -> None:
         p.add_argument("file", help="program file (.phyx, or .vphyx for vertical layout)")
@@ -562,47 +577,47 @@ def build_parser() -> argparse.ArgumentParser:
             "--horizontal", dest="vertical", action="store_false", help="source is laid out as text rows (default for .phyx)"
         )
 
-    p = sub.add_parser("run", help="run a program")
+    p = sub.add_parser("run", parents=[common], help="run a program")
     source_opts(p)
     p.add_argument("script_args", nargs="*", metavar="ARG", help="bound to the verb 'uxq (command) inside the program")
     p.set_defaults(fn=cmd_run)
 
-    p = sub.add_parser("eval", help="run a program from a string (also: phyx -c CODE)")
+    p = sub.add_parser("eval", parents=[common], help="run a program from a string (also: phyx -c CODE)")
     p.add_argument("--ascii", action="store_true", help="source uses ASCII capitals for special letters")
     p.add_argument("code", help="complete φyrx sentences")
     p.add_argument("script_args", nargs="*", metavar="ARG", help="bound to 'uxq")
     p.set_defaults(fn=cmd_eval)
 
-    p = sub.add_parser("check", help="parse a program without running it")
+    p = sub.add_parser("check", parents=[common], help="parse a program without running it")
     source_opts(p)
     p.set_defaults(fn=cmd_check)
 
-    p = sub.add_parser("dis", help="print the CPython a φyrx program compiles to")
+    p = sub.add_parser("dis", parents=[common], help="print the CPython a φyrx program compiles to")
     source_opts(p)
     p.set_defaults(fn=cmd_dis)
 
-    p = sub.add_parser("explain", help="describe a marker, verb, constant, or English word")
+    p = sub.add_parser("explain", parents=[common], help="describe a marker, verb, constant, or English word")
     p.add_argument("words", nargs="+")
     p.set_defaults(fn=cmd_explain)
 
-    p = sub.add_parser("fmt", help="rewrite a program with canonical separators and 4-space indent")
+    p = sub.add_parser("fmt", parents=[common], help="rewrite a program with canonical separators and 4-space indent")
     p.add_argument("file")
     p.add_argument("-o", "--output")
     p.add_argument("-i", "--in-place", action="store_true")
     p.set_defaults(fn=cmd_fmt)
 
-    p = sub.add_parser("lint", help="name traps (dropped return, unused objects, English words)")
+    p = sub.add_parser("lint", parents=[common], help="name traps (dropped return, unused objects, English words)")
     source_opts(p)
     p.set_defaults(fn=cmd_lint)
 
-    p = sub.add_parser("render", help="render a program as vertical Phyrexian script (HTML)")
+    p = sub.add_parser("render", parents=[common], help="render a program as vertical Phyrexian script (HTML)")
     source_opts(p)
     p.add_argument("-o", "--output", help="output .html (default: next to the source)")
     p.add_argument("--title", help="page title")
     p.add_argument("--size", type=int, default=34, help="glyph size in px (default 34)")
     p.set_defaults(fn=cmd_render)
 
-    p = sub.add_parser("transpose", help="convert between row layout (.phyx) and column layout (.vphyx)")
+    p = sub.add_parser("transpose", parents=[common], help="convert between row layout (.phyx) and column layout (.vphyx)")
     p.add_argument("file")
     p.add_argument("-o", "--output")
     p.add_argument("--gap", type=int, default=1, help="blank columns between lines (default 1)")
@@ -611,7 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     grp.add_argument("--to-horizontal", action="store_true")
     p.set_defaults(fn=cmd_transpose)
 
-    p = sub.add_parser("translit", help="ASCII capitals -> Phyrexian letters (or back with --reverse)")
+    p = sub.add_parser("translit", parents=[common], help="ASCII capitals -> Phyrexian letters (or back with --reverse)")
     p.add_argument("file")
     p.add_argument("-o", "--output")
     p.add_argument("--reverse", action="store_true")
@@ -619,41 +634,42 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "fetch",
+        parents=[common],
         help="download Phyrexian Regular + Basilica + dictionary (installs the font for this user on Windows)",
     )
     p.set_defaults(fn=cmd_fetch)
 
-    p = sub.add_parser("lookup", help="search the lexicon (and the fetched dictionary if present)")
+    p = sub.add_parser("lookup", parents=[common], help="search the lexicon (and the fetched dictionary if present)")
     p.add_argument("words", nargs="+")
     p.set_defaults(fn=cmd_lookup)
 
-    p = sub.add_parser("words", help="list the markers, verbs and constants of the language")
+    p = sub.add_parser("words", parents=[common], help="list the markers, verbs and constants of the language")
     p.set_defaults(fn=cmd_words)
 
-    p = sub.add_parser("bench", help="time φyrx against the same algorithm in Python")
+    p = sub.add_parser("bench", parents=[common], help="time φyrx against the same algorithm in Python")
     p.add_argument("--size", type=int, default=16, help="fibonacci argument (decimal, default 16)")
     p.add_argument("--loops", type=int, default=20000, help="tight-loop iterations (default 20000)")
     p.set_defaults(fn=cmd_bench)
 
-    p = sub.add_parser("repl", help="interactive session (default when no command is given)")
+    p = sub.add_parser("repl", parents=[common], help="interactive session (default when no command is given)")
     p.add_argument("--ascii", action="store_true", help="type special letters as ASCII capitals")
     p.set_defaults(fn=cmd_repl)
 
-    p = sub.add_parser("test", help="run φyrx tests (test_*.phyx; ǩaπa and optional .expected)")
+    p = sub.add_parser("test", parents=[common], help="run φyrx tests (test_*.phyx; ǩaπa and optional .expected)")
     p.add_argument("paths", nargs="*", help="files or directories (default: tests/)")
     p.add_argument("--ascii", action="store_true", help="source uses ASCII capitals for special letters")
     p.set_defaults(fn=cmd_test)
 
-    p = sub.add_parser("lib", help="list the shipped standard herds")
+    p = sub.add_parser("lib", parents=[common], help="list the shipped standard herds")
     p.set_defaults(fn=cmd_lib)
 
-    p = sub.add_parser("new", help="write NAME.phyx and a sibling test_NAME.phyx")
+    p = sub.add_parser("new", parents=[common], help="write NAME.phyx and a sibling test_NAME.phyx")
     p.add_argument("name", help="ability and file name (letters, digits, underscore)")
     p.add_argument("-d", "--directory", help="folder to write into (default: current directory)")
     p.add_argument("--ascii", action="store_true", help="write ASCII capitals for special letters")
     p.set_defaults(fn=cmd_new)
 
-    p = sub.add_parser("lsp", help="language server (stdin/stdout JSON-RPC)")
+    p = sub.add_parser("lsp", parents=[common], help="language server (stdin/stdout JSON-RPC)")
     p.set_defaults(fn=cmd_lsp)
     return ap
 

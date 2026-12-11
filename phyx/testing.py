@@ -63,7 +63,7 @@ def _norm_out(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def run_test_file(path: Path, *, ascii_mode: bool = False) -> TestResult:
+def run_test_file(path: Path, *, ascii_mode: bool = False, safe: bool = False) -> TestResult:
     src = path.read_text(encoding="utf-8")
     buf = io.StringIO()
     try:
@@ -72,6 +72,7 @@ def run_test_file(path: Path, *, ascii_mode: bool = False) -> TestResult:
             stdout=buf,
             base_dir=path.parent,
             ascii_mode=ascii_mode,
+            safe=safe,
         )
     except PhyrexianError as err:
         return TestResult(path, False, format_error(err, src))
@@ -92,6 +93,7 @@ def run_suite(
     roots: Sequence[Path],
     *,
     ascii_mode: bool = False,
+    safe: bool = False,
     stdout: TextIO | None = None,
 ) -> int:
     import sys
@@ -103,7 +105,7 @@ def run_suite(
         return 1
     failed = 0
     for path in files:
-        result = run_test_file(path, ascii_mode=ascii_mode)
+        result = run_test_file(path, ascii_mode=ascii_mode, safe=safe)
         rel = path
         if result.ok:
             print(f"ok   {rel}", file=out)

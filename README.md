@@ -71,6 +71,7 @@ python -m phyx render examples/01_welcome.phyx -o welcome.html   # embeds the fo
 ```
 python -m phyx                              # interactive session
 python -m phyx examples/09_sieve.phyx
+python -m phyx --safe FILE  # refuse file reads/writes and outside includes
 python -m phyx examples/10_command.phyx red blue
 python -m phyx -c "!1-2-babg."
 python -m phyx words                        # every marker, verb, constant
