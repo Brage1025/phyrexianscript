@@ -9,14 +9,15 @@ from .conjugation import lemma_of
 from .lexer import untransliterate
 from .vocabulary import RESERVED
 
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# A φyrx word has no digits (they are numerals) and no underscore (not a symbol).
+_NAME = re.compile(r"^[A-Za-z]+$")
 
 _PROGRAM = """\
 #! /usr/bin/env phyx
 ^rukx  {name} — a φyrx program.
 
-^ťe-n-{name}:
-    ^lo-n-'iţpənn.
+^ťe-{param}-{name}:
+    ^lo-{param}-'iţpənn.
 
 !5-{name}.
 """
@@ -34,7 +35,9 @@ def create(name: str, *, ascii_mode: bool = False, directory: Path | str | None 
     if raw.lower().endswith(".phyx") or raw.lower().endswith(".vphyx"):
         raw = Path(raw).stem
     if not _NAME.fullmatch(raw):
-        raise ValueError("NAME must be letters, digits, and underscore (so it can be a ťe and a file on every OS)")
+        raise ValueError(
+            "NAME must be letters only (a φyrx word has no digits or underscores, and the name is also the file name)"
+        )
     if raw in RESERVED or lemma_of(raw) is not None:
         raise ValueError(f"'{raw}' is a word of the language and cannot name an ability")
     folder = Path(directory) if directory is not None else Path.cwd()
@@ -45,7 +48,9 @@ def create(name: str, *, ascii_mode: bool = False, directory: Path | str | None 
         err = FileExistsError(str(existing))
         err.filename = str(existing)
         raise err
-    prog_text = _PROGRAM.format(name=raw)
+    # The ability's one object is called n, or m when the ability itself is n.
+    param = "m" if raw == "n" else "n"
+    prog_text = _PROGRAM.format(name=raw, param=param)
     test_text = _TEST.format(name=raw, filename=program.name)
     if ascii_mode:
         prog_text = untransliterate(prog_text)

@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+### Fixed
+
+- `python -m phyx new NAME` now accepts only letters in NAME. A name with a digit or an underscore (`demo2`, `my_tool`) made a scaffold whose own test failed, because a φyrx word has no digits or underscores. The name `n` also failed, because the scaffold used `n` for the ability's object. It now uses `m` there.
+- `python -m phyx fmt` now reads and writes a `.vphyx` file in its vertical layout. It used to fail with a confusing "quoted sentence never closes" fault.
+
 ## 1.7.9 - 2026-12-11
 
 ### Fixed
