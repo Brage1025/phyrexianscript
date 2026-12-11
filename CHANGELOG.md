@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## Unreleased
 
+## 1.7.10 - 2026-12-11
+
 ### Fixed
 
 - `python -m phyx new NAME` now accepts only letters in NAME. A name with a digit or an underscore (`demo2`, `my_tool`) made a scaffold whose own test failed, because a φyrx word has no digits or underscores. The name `n` also failed, because the scaffold used `n` for the ability's object. It now uses `m` there.
